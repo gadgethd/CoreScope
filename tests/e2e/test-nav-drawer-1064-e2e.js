@@ -103,7 +103,11 @@ async function edgeSwipe(page, x0, y0, x1, y1, steps) {
     // Start at x=30: clears the 24px iOS back-swipe reservation zone
     // and falls inside the 24-44px drawer trigger window.
     await edgeSwipe(wide, 30, 400, 220, 400, 12);
-    await wide.waitForTimeout(250);
+    await wide.waitForFunction(() => {
+      const drawer = document.querySelector('[data-nav-drawer]');
+      return drawer?.classList.contains('is-open') &&
+        drawer.getAnimations().every(animation => animation.playState === 'finished');
+    });
     const rect = await wide.evaluate(() => {
       const d = document.querySelector('[data-nav-drawer]');
       if (!d) return null;
