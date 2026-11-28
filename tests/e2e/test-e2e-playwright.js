@@ -2775,8 +2775,9 @@ async function run() {
       const mobileParams = new URL((await mobileRequest).url()).searchParams;
       const mobileMinutes = (Date.now() - Date.parse(mobileParams.get('since'))) / 60000;
       assert(await mobilePage.inputValue('#fTimeWindow') === '15', 'mobile must keep the safe 15-minute window');
-      assert(mobileMinutes >= 15 && mobileMinutes < 16 && mobileParams.get('limit') === '1000',
-        'mobile All time links must keep the request bounded');
+      assert(mobileMinutes >= 15 && mobileMinutes < 16, 'mobile All time links must request the last 15 minutes');
+      assert(mobileParams.get('window') === '1000', 'mobile All time links must cap the packet window at 1000 rows');
+      assert(mobileParams.get('limit') === '200', 'mobile All time links must request a 200-row first page');
       assert(await mobilePage.locator('#fTimeWindow option[value="0"]').count() === 0,
         'mobile must not offer All time');
     } finally {
