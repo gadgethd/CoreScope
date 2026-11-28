@@ -291,20 +291,7 @@ func BuildFromStoreWithOptions(store *PacketStore, opts BuildOptions) *NeighborG
 		}
 	}
 
-	// Snapshot what we need under lock: the packet list and each tx's
-	// Observations slice header. Ingest appends to tx.Observations under
-	// store.mu (#2237); appending never changes the elements a copied
-	// header covers.
-	type graphTx struct {
-		tx           *StoreTx
-		observations []*StoreObs
-	}
-	store.mu.RLock()
-	packets := make([]graphTx, len(store.packets))
-	for i, tx := range store.packets {
-		packets[i] = graphTx{tx: tx, observations: tx.Observations}
-	}
-	store.mu.RUnlock()
+	snapshot := store.neighborGraphSnapshot()
 
 	// Build prefix map for candidate resolution.
 	// Use cached nodes+PM (avoids DB call if cache is fresh).
@@ -328,23 +315,12 @@ func BuildFromStoreWithOptions(store *PacketStore, opts BuildOptions) *NeighborG
 	pathPool := make(loadParsedPaths)
 
 	// Phase 1: Extract edges from every transmission + observation.
-	for _, p := range packets {
-		tx := p.tx
-		isAdvert := tx.PayloadType != nil && *tx.PayloadType == PayloadADVERT
-		isAnonReq := tx.PayloadType != nil && *tx.PayloadType == PayloadANON_REQ
-		// #1777: ANON_REQ's ephemeralPubKey is a full Ed25519 pubkey — the
-		// same trust level as ADVERT's pubKey — so it can seed an
-		// originator↔path[0] edge exactly like ADVERT. Other non-ADVERT
-		// types (REQ/RESP/PATH/TXT) only carry a 1-byte truncated hash of
-		// the originator in src/dst, which is deliberately excluded here
-		// (would manufacture false edges at ~1/256 collision odds).
-		hasFullOriginator := isAdvert || isAnonReq
+	for origin, observations := range snapshot.packets {
 		fromLower := ""
-		if hasFullOriginator {
-			fromLower = cachedToLower(lowerCache, extractFromNode(tx))
+		if origin != nil {
+			fromLower = cachedToLower(lowerCache, extractFromNode(origin))
 		}
-
-		for _, obs := range p.observations {
+		for _, obs := range observations {
 			if obs.isOwnTransmission() {
 				continue
 			}
