@@ -61,7 +61,7 @@ func TestTxRewriteFeedReachesStoreWithoutRestart(t *testing.T) {
 	if err := s.Load(); err != nil {
 		t.Fatal(err)
 	}
-	tx := s.byTxID[1]
+	tx := s.byTxID.get(1)
 	if tx == nil {
 		t.Fatal("fixture transmission not loaded")
 	}
@@ -113,7 +113,7 @@ func TestTxRewriteFeedAbsentThenCreated(t *testing.T) {
 	if err := s.pollTxRewrites(500); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.byTxID[1].ParsedDecoded()["channel"]; got != "#saar" {
+	if got := s.byTxID.get(1).ParsedDecoded()["channel"]; got != "#saar" {
 		t.Fatalf("feed created after startup was not picked up: %v", got)
 	}
 }
@@ -140,7 +140,7 @@ func TestTxRewriteFeedFailedReadKeepsCursorAndRetries(t *testing.T) {
 	if err := s.pollTxRewrites(500); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.byTxID[1].ParsedDecoded()["channel"]; got != "#saar" {
+	if got := s.byTxID.get(1).ParsedDecoded()["channel"]; got != "#saar" {
 		t.Fatalf("retry did not apply the rewrite: %v", got)
 	}
 }
@@ -159,7 +159,7 @@ func TestTxRewriteFeedSkipsUnloadedTransmission(t *testing.T) {
 	if err := s.pollTxRewrites(500); err != nil {
 		t.Fatal(err)
 	}
-	if s.byTxID[999] != nil || s.txRewriteCursor != 1 {
-		t.Fatalf("unloaded tx: present=%v cursor=%d", s.byTxID[999] != nil, s.txRewriteCursor)
+	if s.byTxID.get(999) != nil || s.txRewriteCursor != 1 {
+		t.Fatalf("unloaded tx: present=%v cursor=%d", s.byTxID.get(999) != nil, s.txRewriteCursor)
 	}
 }

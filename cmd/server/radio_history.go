@@ -186,7 +186,7 @@ func (s *PacketStore) refreshObservationRadioIDs(ctx context.Context) error {
 	snapshot := radioHistory.Load()
 	var ids []int
 	s.mu.RLock()
-	for id, obs := range s.byObsID {
+	for id, obs := range s.byObsID.all {
 		if obs.radioID.Load() != nil || snapshot.hasRadioIDs(obs.ObserverID) {
 			ids = append(ids, id)
 		}
@@ -201,7 +201,7 @@ func (s *PacketStore) refreshObservationRadioIDs(ctx context.Context) error {
 		}
 		s.mu.Lock()
 		for _, id := range batch {
-			if obs := s.byObsID[id]; obs != nil {
+			if obs := s.byObsID.get(id); obs != nil {
 				prior := obs.radioIDBytes()
 				obs.setRadioID(assignments[id])
 				s.trackedBytes += obs.radioIDBytes() - prior

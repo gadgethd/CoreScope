@@ -14,8 +14,6 @@ func newRelayAirtimeShareTestStore(packets []*StoreTx) *PacketStore {
 	ps := &PacketStore{
 		packets:        packets,
 		byHash:         make(map[string]*StoreTx),
-		byTxID:         make(map[int]*StoreTx),
-		byObsID:        make(map[int]*StoreObs),
 		byObserver:     make(map[string][]*StoreObs),
 		byNode:         make(map[string][]*StoreTx),
 		byPathHop:      make(map[string][]*StoreTx),
@@ -33,7 +31,7 @@ func newRelayAirtimeShareTestStore(packets []*StoreTx) *PacketStore {
 	ps.useResolvedPathIndex = true
 	ps.initResolvedPathIndex()
 	for _, tx := range packets {
-		ps.byTxID[tx.ID] = tx
+		ps.byTxID.set(tx.ID, tx)
 		if tx.Hash != "" {
 			ps.byHash[tx.Hash] = tx
 		}

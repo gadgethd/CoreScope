@@ -109,7 +109,7 @@ func migrateContentHashesAsync(store *PacketStore, batchSize int, yieldDuration 
 			delete(store.byHash, u.oldHash)
 			if u.newHash == "" {
 				// Merged duplicate — remove from packets slice and indexes.
-				delete(store.byTxID, u.tx.ID)
+				store.byTxID.remove(u.tx.ID)
 				// Move observations to survivor if present.
 				if surv := store.byHash[ComputeContentHash(u.tx.RawHex)]; surv != nil {
 					for _, obs := range u.tx.Observations {

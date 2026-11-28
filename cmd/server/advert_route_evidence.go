@@ -103,7 +103,7 @@ func advertTxIDs(txs []*StoreTx) []int {
 func (s *PacketStore) mergeAdvertEvidence(masks map[int]uint8) {
 	changed := false
 	for id, mask := range masks {
-		if unionAdvertEvidence(s.byTxID[id], mask) {
+		if unionAdvertEvidence(s.byTxID.get(id), mask) {
 			changed = true
 		}
 	}
@@ -152,7 +152,7 @@ func (s *PacketStore) pollAdvertEvidence(limit int) error {
 	defer s.mu.Unlock()
 	changed := false
 	for _, e := range batch {
-		if unionAdvertEvidence(s.byTxID[e.txID], e.bit) {
+		if unionAdvertEvidence(s.byTxID.get(e.txID), e.bit) {
 			changed = true
 		}
 		s.advertEvidenceCursor = e.id

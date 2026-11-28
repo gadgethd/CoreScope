@@ -80,8 +80,6 @@ func newTestStoreWithDB(t testing.TB, db *DB, cfg *Config) *PacketStore {
 		db:                 db,
 		config:             cfg,
 		byNode:             make(map[string][]*StoreTx),
-		byTxID:             make(map[int]*StoreTx),
-		byObsID:            make(map[int]*StoreObs),
 		byObserver:         make(map[string][]*StoreObs),
 		byHash:             make(map[string]*StoreTx),
 		byPayloadType:      make(map[int][]*StoreTx),
