@@ -704,6 +704,7 @@ func (db *DB) GetAllRoleCounts() map[string]int {
 
 // PacketQuery holds filter params for packet listing.
 type PacketQuery struct {
+	windowSize         int
 	Limit              int
 	Offset             int
 	Type               *int
@@ -727,10 +728,13 @@ type packetFields = map[string]interface{}
 
 // PacketResult wraps paginated packet list.
 type PacketResult struct {
-	Packets []packetFields `json:"packets"`
-	Total   int            `json:"total"`
-	Limit   int            `json:"limit"`
-	Offset  int            `json:"offset"`
+	Windowed  bool `json:"windowed,omitempty"`
+	windowIDs []int
+	Cursor    string         `json:"cursor,omitempty"`
+	Packets   []packetFields `json:"packets"`
+	Total     int            `json:"total"`
+	Limit     int            `json:"limit"`
+	Offset    int            `json:"offset"`
 }
 
 // QueryPackets returns paginated, filtered packets as transmissions (matching Node.js shape).

@@ -166,3 +166,47 @@ func TestRetainedPacketReadFailsOnStoreError(t *testing.T) {
 		}
 	}
 }
+
+func TestPacketWindowKeepsMembershipDuringIngest(t *testing.T) {
+	srv, router := setupTestServer(t)
+	type windowResponse struct {
+		Packets []struct{ Hash string } `json:"packets"`
+		Total   int                     `json:"total"`
+		Cursor  string                  `json:"cursor"`
+	}
+	get := func(query string) (int, windowResponse) {
+		t.Helper()
+		var p windowResponse
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/packets?"+query, nil))
+		if w.Code == 200 {
+			if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return w.Code, p
+	}
+	const query = "groupByHash=true&limit=1&window=100"
+	status, first := get(query)
+	if status != 200 || first.Cursor == "" || first.Total < 2 || len(first.Packets) != 1 {
+		t.Fatal("missing first page or cursor")
+	}
+	if _, err := srv.db.conn.Exec("INSERT INTO transmissions (raw_hex,hash,first_seen) VALUES ('AA','ffffffffffffffff','2099-01-01T00:00:00Z')"); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{first.Packets[0].Hash: true}
+	for offset := 1; offset < first.Total; offset++ {
+		code, page := get(fmt.Sprintf("%s&cursor=%s&offset=%d", query, first.Cursor, offset))
+		if code != 200 || page.Total != first.Total || len(page.Packets) != 1 {
+			t.Fatal("inconsistent page", offset)
+		}
+		hash := page.Packets[0].Hash
+		if seen[hash] || hash == "ffffffffffffffff" {
+			t.Fatal("window changed after ingest")
+		}
+		seen[hash] = true
+	}
+	if code, _ := get(query + "&cursor=" + first.Cursor + "&region=changed&offset=1"); code != 409 {
+		t.Fatal("cursor crossed filters")
+	}
+}

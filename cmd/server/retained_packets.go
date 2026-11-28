@@ -347,7 +347,7 @@ func (s *PacketStore) queryRetainedPackets(ctx context.Context, q PacketQuery, g
 			return nil, err
 		}
 		sqlIDs += " LIMIT ? OFFSET ?"
-		args = append(args, q.Limit, q.Offset)
+		args = append(args, max(q.Limit, q.windowSize), q.Offset)
 	}
 	rows, err := read.QueryContext(ctx, sqlIDs, args...)
 	if err != nil {
@@ -381,13 +381,13 @@ func (s *PacketStore) queryRetainedPackets(ctx context.Context, q PacketQuery, g
 					continue
 				}
 				result.Total++
-				if result.Total > q.Offset && len(page) < q.Limit {
+				if result.Total > q.Offset && len(page) < max(q.Limit, q.windowSize) {
 					page = append(page, id)
 				}
 			}
 		}
 	} else {
-		page, err = scanPacketIDs(rows, make([]int, 0, q.Limit))
+		page, err = scanPacketIDs(rows, make([]int, 0, max(q.Limit, q.windowSize)))
 		if err != nil {
 			return nil, err
 		}
@@ -395,14 +395,26 @@ func (s *PacketStore) queryRetainedPackets(ctx context.Context, q PacketQuery, g
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
+	actual, err := s.db.hydratePacketPage(ctx, read, q, grouped, radioCols, radioJoin, page[:min(len(page), q.Limit)], result.Total)
+	if err == nil && q.windowSize > 0 {
+		actual.windowIDs = page
+	}
+	return actual, err
+}
+
+func (db *DB) hydratePacketPage(ctx context.Context, read *sql.Tx, q PacketQuery, grouped bool, radioCols, radioJoin string, page []int, total int) (*PacketResult, error) {
+	result := &PacketResult{Packets: make([]packetFields, 0, len(page)), Total: total}
 	var groupedRows []groupedRow
 	for ids := range slices.Chunk(page, retainedPacketBatch) {
-		packets, err := s.db.retainedPacketRows(ctx, read, ids, radioCols, radioJoin, packetHydration{page: true})
+		packets, err := db.retainedPacketRows(ctx, read, ids, radioCols, radioJoin, packetHydration{page: true})
 		if err != nil {
 			return nil, err
 		}
 		for _, id := range ids {
 			packet := packets[id]
+			if packet == nil {
+				return nil, errPacketWindow
+			}
 			pickBestObservation(packet.tx)
 			if grouped {
 				groupedRows = append(groupedRows, snapshotGroupedRow(packet.tx))
