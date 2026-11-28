@@ -36,7 +36,7 @@ func setupCoverageStore(t *testing.T, memHours int) *PacketStore {
 		}
 		ps.packets = append(ps.packets, tx)
 		ps.byHash[tx.Hash] = tx
-		ps.byTxID[tx.ID] = tx
+		ps.byTxID.set(tx.ID, tx)
 		ps.byNode[coverageNodePK] = append(ps.byNode[coverageNodePK], tx)
 	}
 	if memHours > 0 {
@@ -64,7 +64,7 @@ func addCoverageTx(ps *PacketStore, id int, firstSeen time.Time, front bool) {
 		ps.packets = append(ps.packets, tx)
 	}
 	ps.byHash[tx.Hash] = tx
-	ps.byTxID[tx.ID] = tx
+	ps.byTxID.set(tx.ID, tx)
 	ps.byNode[coverageNodePK] = append([]*StoreTx{tx}, ps.byNode[coverageNodePK]...)
 }
 

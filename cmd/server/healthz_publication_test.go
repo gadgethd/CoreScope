@@ -39,9 +39,9 @@ func TestHealthzCountsExcludeUnpublishedObservations(t *testing.T) {
 	// merge a late row here. Construct the state without scheduler races.
 	store.mu.Lock()
 	store.byHash[pending.Hash] = pending
-	store.byTxID[pending.ID] = pending
-	for id, obs := range chunk.byObsID {
-		store.byObsID[id] = obs
+	store.byTxID.set(pending.ID, pending)
+	for id, obs := range chunk.byObsID.all {
+		store.byObsID.set(id, obs)
 		store.byObserver[obs.ObserverID] = append(store.byObserver[obs.ObserverID], obs)
 	}
 	store.mu.Unlock()

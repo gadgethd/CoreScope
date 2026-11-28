@@ -64,7 +64,7 @@ func TestHotStartup_loadChunk_IndexSliceConsistency(t *testing.T) {
 					violations.Add(1)
 				}
 				// Also: byTxID for this tx must be populated
-				if store.byTxID[tx.ID] == nil {
+				if store.byTxID.get(tx.ID) == nil {
 					violations.Add(1)
 				}
 			}

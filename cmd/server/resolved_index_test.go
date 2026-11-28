@@ -282,8 +282,6 @@ func TestEviction_ByNodeCleanup_OnDemandSQL(t *testing.T) {
 	store := &PacketStore{
 		packets:              make([]*StoreTx, 0),
 		byHash:               make(map[string]*StoreTx),
-		byTxID:               make(map[int]*StoreTx),
-		byObsID:              make(map[int]*StoreObs),
 		byObserver:           make(map[string][]*StoreObs),
 		byNode:               make(map[string][]*StoreTx),
 		nodeHashes:           newNodeSets(),
@@ -322,8 +320,8 @@ func TestEviction_ByNodeCleanup_OnDemandSQL(t *testing.T) {
 
 	store.packets = append(store.packets, tx)
 	store.byHash[tx.Hash] = tx
-	store.byTxID[1] = tx
-	store.byObsID[1] = obs
+	store.byTxID.set(1, tx)
+	store.byObsID.set(1, obs)
 	store.byObserver["obs0"] = []*StoreObs{obs}
 
 	// Index via decode-window simulation
@@ -355,8 +353,6 @@ func TestRunEviction_NoLockDuringSQLFetch(t *testing.T) {
 	store := &PacketStore{
 		packets:              make([]*StoreTx, 0),
 		byHash:               make(map[string]*StoreTx),
-		byTxID:               make(map[int]*StoreTx),
-		byObsID:              make(map[int]*StoreObs),
 		byObserver:           make(map[string][]*StoreObs),
 		byNode:               make(map[string][]*StoreTx),
 		nodeHashes:           newNodeSets(),
@@ -396,8 +392,8 @@ func TestRunEviction_NoLockDuringSQLFetch(t *testing.T) {
 		tx.Observations = []*StoreObs{obs}
 		store.packets = append(store.packets, tx)
 		store.byHash[tx.Hash] = tx
-		store.byTxID[i] = tx
-		store.byObsID[i] = obs
+		store.byTxID.set(i, tx)
+		store.byObsID.set(i, obs)
 		store.byObserver["obs0"] = append(store.byObserver["obs0"], obs)
 	}
 
@@ -681,8 +677,6 @@ func BenchmarkLoad_BeforeAfter(b *testing.B) {
 		store := &PacketStore{
 			packets:              make([]*StoreTx, 0, numTx),
 			byHash:               make(map[string]*StoreTx, numTx),
-			byTxID:               make(map[int]*StoreTx, numTx),
-			byObsID:              make(map[int]*StoreObs, numTx*numObsPerTx),
 			byNode:               make(map[string][]*StoreTx),
 			nodeHashes:           newNodeSets(),
 			byPathHop:            make(map[string][]*StoreTx),
@@ -698,7 +692,7 @@ func BenchmarkLoad_BeforeAfter(b *testing.B) {
 			}
 			store.packets = append(store.packets, tx)
 			store.byHash[tx.Hash] = tx
-			store.byTxID[i] = tx
+			store.byTxID.set(i, tx)
 
 			for j := 0; j < numObsPerTx; j++ {
 				obs := &StoreObs{
@@ -707,7 +701,7 @@ func BenchmarkLoad_BeforeAfter(b *testing.B) {
 					PathJSON:       `["aa","bb","cc"]`,
 				}
 				tx.Observations = append(tx.Observations, obs)
-				store.byObsID[obs.ID] = obs
+				store.byObsID.set(obs.ID, obs)
 			}
 
 			// Simulate decode-window: add to index instead of storing on struct
@@ -1143,8 +1137,6 @@ func TestResolvedPubkeyIndex_BoundedByEviction(t *testing.T) {
 	store := &PacketStore{
 		packets:              make([]*StoreTx, 0),
 		byHash:               make(map[string]*StoreTx),
-		byTxID:               make(map[int]*StoreTx),
-		byObsID:              make(map[int]*StoreObs),
 		byObserver:           make(map[string][]*StoreObs),
 		byNode:               make(map[string][]*StoreTx),
 		nodeHashes:           newNodeSets(),
@@ -1184,8 +1176,8 @@ func TestResolvedPubkeyIndex_BoundedByEviction(t *testing.T) {
 
 		store.packets = append(store.packets, tx)
 		store.byHash[hash] = tx
-		store.byTxID[i] = tx
-		store.byObsID[i] = obs
+		store.byTxID.set(i, tx)
+		store.byObsID.set(i, obs)
 		store.byObserver["obs0"] = append(store.byObserver["obs0"], obs)
 		store.addToResolvedPubkeyIndex(i, []string{pk})
 	}
@@ -1267,8 +1259,6 @@ func TestRunEviction_TriggersCompaction(t *testing.T) {
 	store := &PacketStore{
 		packets:              make([]*StoreTx, 0),
 		byHash:               make(map[string]*StoreTx),
-		byTxID:               make(map[int]*StoreTx),
-		byObsID:              make(map[int]*StoreObs),
 		byObserver:           make(map[string][]*StoreObs),
 		byNode:               make(map[string][]*StoreTx),
 		nodeHashes:           newNodeSets(),
@@ -1303,8 +1293,8 @@ func TestRunEviction_TriggersCompaction(t *testing.T) {
 
 	store.packets = append(store.packets, tx)
 	store.byHash[tx.Hash] = tx
-	store.byTxID[1] = tx
-	store.byObsID[1] = obs
+	store.byTxID.set(1, tx)
+	store.byObsID.set(1, obs)
 	store.byObserver["obs0"] = []*StoreObs{obs}
 
 	// Add a fresh tx (won't be evicted) with pk shared with old tx
@@ -1320,8 +1310,8 @@ func TestRunEviction_TriggersCompaction(t *testing.T) {
 
 	store.packets = append(store.packets, tx2)
 	store.byHash[tx2.Hash] = tx2
-	store.byTxID[2] = tx2
-	store.byObsID[2] = obs2
+	store.byTxID.set(2, tx2)
+	store.byObsID.set(2, obs2)
 	store.byObserver["obs0"] = append(store.byObserver["obs0"], obs2)
 
 	store.addToResolvedPubkeyIndex(1, []string{pk, pk2})
@@ -1353,8 +1343,6 @@ func TestResolvedPubkeyIndex_MemoryStableThroughEvictionCycles(t *testing.T) {
 	store := &PacketStore{
 		packets:              make([]*StoreTx, 0),
 		byHash:               make(map[string]*StoreTx),
-		byTxID:               make(map[int]*StoreTx),
-		byObsID:              make(map[int]*StoreObs),
 		byObserver:           make(map[string][]*StoreObs),
 		byNode:               make(map[string][]*StoreTx),
 		nodeHashes:           newNodeSets(),
@@ -1397,8 +1385,8 @@ func TestResolvedPubkeyIndex_MemoryStableThroughEvictionCycles(t *testing.T) {
 
 			store.packets = append(store.packets, tx)
 			store.byHash[hash] = tx
-			store.byTxID[txCounter] = tx
-			store.byObsID[txCounter] = obs
+			store.byTxID.set(txCounter, tx)
+			store.byObsID.set(txCounter, obs)
 			store.byObserver["obs0"] = append(store.byObserver["obs0"], obs)
 			store.addToResolvedPubkeyIndex(txCounter, []string{pk})
 		}

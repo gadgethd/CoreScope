@@ -59,7 +59,7 @@ func TestNodeAnalyticsRetainedParityAfterCacheEviction(t *testing.T) {
 	srv.store.packets = nil
 	srv.store.byNode = make(map[string][]*StoreTx)
 	srv.store.byHash = make(map[string]*StoreTx)
-	srv.store.byTxID = make(map[int]*StoreTx)
+	srv.store.byTxID = rowIDIndex[StoreTx]{}
 	srv.store.mu.Unlock()
 	var retained NodeAnalyticsResponse
 	getJSON(t, router, "/api/nodes/"+pk+"/analytics?days=7", &retained)

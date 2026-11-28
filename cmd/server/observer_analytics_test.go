@@ -1,7 +1,7 @@
 package main
 
 import (
-	"sync"
+	"maps"
 	"testing"
 	"time"
 )
@@ -54,10 +54,7 @@ func buildObsForTest(txID int, ts time.Time, snr *float64, pathJSON string) *Sto
 }
 
 func newStoreForAnalyticsTest() *PacketStore {
-	return &PacketStore{
-		mu:     sync.RWMutex{},
-		byTxID: map[int]*StoreTx{},
-	}
+	return &PacketStore{}
 }
 
 // TestBuildPacketTypesDirectRead verifies the packet-type histogram builds
@@ -65,9 +62,9 @@ func newStoreForAnalyticsTest() *PacketStore {
 func TestBuildPacketTypesDirectRead(t *testing.T) {
 	store := newStoreForAnalyticsTest()
 	pt3, pt5 := 3, 5
-	store.byTxID[1] = &StoreTx{ID: 1, PayloadType: &pt3}
-	store.byTxID[2] = &StoreTx{ID: 2, PayloadType: &pt5}
-	store.byTxID[3] = &StoreTx{ID: 3, PayloadType: nil} // no type → skip
+	store.byTxID.set(1, &StoreTx{ID: 1, PayloadType: &pt3})
+	store.byTxID.set(2, &StoreTx{ID: 2, PayloadType: &pt5})
+	store.byTxID.set(3, &StoreTx{ID: 3, PayloadType: nil}) // no type → skip
 	// tx=4 not in map → skip
 
 	now := time.Date(2026, 3, 4, 12, 0, 0, 0, time.UTC)
@@ -78,7 +75,7 @@ func TestBuildPacketTypesDirectRead(t *testing.T) {
 		buildObsForTest(3, now, nil, "[]"),
 		buildObsForTest(4, now, nil, "[]"),
 	}
-	got := buildPacketTypes(filtered, store.byTxID)
+	got := buildPacketTypes(filtered, maps.Collect(store.byTxID.all))
 	if got["3"] != 2 {
 		t.Errorf("packetTypes[3] = %d, want 2", got["3"])
 	}
@@ -140,13 +137,13 @@ func TestBuildSnrDistribution(t *testing.T) {
 func TestBuildRecentPacketsLimit(t *testing.T) {
 	store := newStoreForAnalyticsTest()
 	pt := 3
-	store.byTxID[1] = &StoreTx{ID: 1, PayloadType: &pt}
+	store.byTxID.set(1, &StoreTx{ID: 1, PayloadType: &pt})
 	base := time.Date(2026, 3, 4, 12, 0, 0, 0, time.UTC)
 	filtered := make([]*StoreObs, 0, 25)
 	for i := 0; i < 25; i++ {
 		filtered = append(filtered, buildObsForTest(1, base.Add(-time.Duration(i)*time.Minute), nil, "[]"))
 	}
-	got := buildRecentPackets(store, filtered, 20, store.byTxID)
+	got := buildRecentPackets(store, filtered, 20, maps.Collect(store.byTxID.all))
 	if len(got) != 20 {
 		t.Errorf("recentPackets len = %d, want 20", len(got))
 	}
@@ -159,7 +156,7 @@ func TestBuildRecentPacketsLimit(t *testing.T) {
 func TestBuildRecentPacketsSkipsUnparseableTimestamp(t *testing.T) {
 	store := newStoreForAnalyticsTest()
 	pt := 3
-	store.byTxID[1] = &StoreTx{ID: 1, PayloadType: &pt}
+	store.byTxID.set(1, &StoreTx{ID: 1, PayloadType: &pt})
 	base := time.Date(2026, 3, 4, 12, 0, 0, 0, time.UTC)
 
 	filtered := make([]*StoreObs, 0, 23)
@@ -177,7 +174,7 @@ func TestBuildRecentPacketsSkipsUnparseableTimestamp(t *testing.T) {
 		filtered = append(filtered, buildObsForTest(1, base.Add(-time.Duration(i)*time.Minute), nil, "[]"))
 	}
 
-	got := buildRecentPackets(store, filtered, 20, store.byTxID)
+	got := buildRecentPackets(store, filtered, 20, maps.Collect(store.byTxID.all))
 
 	// Legacy loop: index 0-2 skipped (bad ts), index 3-19 appended under the
 	// i<20 gate (17 entries), index 20-22 dropped (i>=20). Result len = 17.
@@ -198,17 +195,17 @@ func TestBuildNodesTimelineDistinct(t *testing.T) {
 	store := newStoreForAnalyticsTest()
 	pt := 4
 	// tx=1 has decoded_json with a pubKey
-	store.byTxID[1] = &StoreTx{
+	store.byTxID.set(1, &StoreTx{
 		ID:          1,
 		PayloadType: &pt,
 		DecodedJSON: `{"pubKey":"aaaa"}`,
-	}
+	})
 	base := time.Date(2026, 3, 4, 12, 0, 0, 0, time.UTC)
 	filtered := []*StoreObs{
 		buildObsForTest(1, base, nil, `["bb","cc"]`),                // bucket A: nodes {aaaa, bb, cc}
 		buildObsForTest(1, base.Add(10*time.Minute), nil, `["bb"]`), // same bucket: dedup
 	}
-	got := buildNodesTimeline(filtered, 1, store.byTxID)
+	got := buildNodesTimeline(filtered, 1, maps.Collect(store.byTxID.all))
 	if len(got) != 1 {
 		t.Fatalf("nodes timeline entries = %d, want 1 (got %+v)", len(got), got)
 	}

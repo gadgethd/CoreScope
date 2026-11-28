@@ -70,7 +70,7 @@ func TestAdvertEvidenceCatchupScale(t *testing.T) {
 		if err := s.pollAdvertEvidence(500); err != nil {
 			t.Fatal(err)
 		}
-		if retainedReady == 0 && s.byTxID[size].AdvertRouteEvidence == 3 {
+		if retainedReady == 0 && s.byTxID.get(size).AdvertRouteEvidence == 3 {
 			retainedReady = time.Since(started)
 		}
 		at := time.Now()

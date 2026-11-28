@@ -34,7 +34,7 @@ func TestRepeaterRelayActivity_Active(t *testing.T) {
 	relayed.Hash = "test-relay-1"
 	store.packets = append(store.packets, relayed)
 	store.byHash[relayed.Hash] = relayed
-	store.byTxID[relayed.ID] = relayed
+	store.byTxID.set(relayed.ID, relayed)
 	store.byPathHop[pubkey] = append(store.byPathHop[pubkey], relayed)
 	store.mu.Unlock()
 
@@ -75,7 +75,7 @@ func seedUnscopedRelayFixture(t *testing.T, hashPrefix string) (*PacketStore, st
 		tx.ID = len(store.packets) + 1
 		store.packets = append(store.packets, tx)
 		store.byHash[tx.Hash] = tx
-		store.byTxID[tx.ID] = tx
+		store.byTxID.set(tx.ID, tx)
 		store.byPathHop[pubkey] = append(store.byPathHop[pubkey], tx)
 	}
 	store.mu.Unlock()
@@ -154,7 +154,7 @@ func TestRepeaterRelayActivity_Stale(t *testing.T) {
 	old.Hash = "test-relay-stale"
 	store.packets = append(store.packets, old)
 	store.byHash[old.Hash] = old
-	store.byTxID[old.ID] = old
+	store.byTxID.set(old.ID, old)
 	store.byPathHop[pubkey] = append(store.byPathHop[pubkey], old)
 	store.mu.Unlock()
 
@@ -197,7 +197,7 @@ func TestRepeaterRelayActivity_IgnoresAdverts(t *testing.T) {
 	adv.Hash = "test-advert-1"
 	store.packets = append(store.packets, adv)
 	store.byHash[adv.Hash] = adv
-	store.byTxID[adv.ID] = adv
+	store.byTxID.set(adv.ID, adv)
 	store.byPathHop[pubkey] = append(store.byPathHop[pubkey], adv)
 	store.mu.Unlock()
 
@@ -251,7 +251,7 @@ func TestRepeaterRelayActivity_PrefixHop(t *testing.T) {
 	tx.Hash = "test-relay-prefix-1"
 	store.packets = append(store.packets, tx)
 	store.byHash[tx.Hash] = tx
-	store.byTxID[tx.ID] = tx
+	store.byTxID.set(tx.ID, tx)
 	addTxToPathHopIndex(store.byPathHop, tx, nil)
 	store.mu.Unlock()
 
@@ -296,7 +296,7 @@ func TestRepeaterRelayActivity_DedupAcrossPrefixAndFullKey(t *testing.T) {
 	tx.Hash = "test-relay-dedup-1"
 	store.packets = append(store.packets, tx)
 	store.byHash[tx.Hash] = tx
-	store.byTxID[tx.ID] = tx
+	store.byTxID.set(tx.ID, tx)
 	// Index under BOTH the full pubkey AND the raw 1-byte prefix — this
 	// is the exact double-index case that occurs when wire ingest records
 	// the raw hop and a later resolution pass also records the full key.

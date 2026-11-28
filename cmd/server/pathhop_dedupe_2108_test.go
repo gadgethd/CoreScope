@@ -140,7 +140,7 @@ func phdCountTxIn(store *PacketStore, key string, tx *StoreTx) int {
 
 func phdAssertOncePerRelay(t *testing.T, store *PacketStore, i int) {
 	t.Helper()
-	tx := store.byTxID[i+1]
+	tx := store.byTxID.get(i + 1)
 	if tx == nil {
 		t.Fatalf("tx %d not in store", i+1)
 	}
@@ -167,7 +167,7 @@ func TestPathHopIndexOncePerTx_LateObservations_2108(t *testing.T) {
 	phdInsertObs(t, db, 0, 1, now, false)
 	store.IngestNewFromDB(0, 100)
 	for _, r := range phdPaths[0] {
-		if n := phdCountTxIn(store, phdRelays[r], store.byTxID[1]); n != 1 {
+		if n := phdCountTxIn(store, phdRelays[r], store.byTxID.get(1)); n != 1 {
 			t.Fatalf("fixture: first observation must index tx once under %s…, got %d", phdRelays[r][:8], n)
 		}
 	}
@@ -228,7 +228,7 @@ func TestPathHopIndexAddsNewRelayFromLaterObservation_2108(t *testing.T) {
 	phdInsertTx(t, db, 0, now) // phdPaths[0] = relays 0, 1, 2
 	phdInsertObs(t, db, 0, 1, now, false)
 	store.IngestNewFromDB(0, 100)
-	tx := store.byTxID[1]
+	tx := store.byTxID.get(1)
 	newRelay := phdRelays[3]
 	if n := phdCountTxIn(store, newRelay, tx); n != 0 {
 		t.Fatalf("fixture: tx already under the new relay (%d entries)", n)
@@ -484,7 +484,7 @@ func TestTrafficShareCountsDistinctTransmissions_2108(t *testing.T) {
 		tx := &StoreTx{ID: i + 1, Hash: fmt.Sprintf("phd-%d", i), PayloadType: &pt}
 		txs = append(txs, tx)
 		store.packets = append(store.packets, tx)
-		store.byTxID[tx.ID] = tx
+		store.byTxID.set(tx.ID, tx)
 		store.byPayloadType[pt] = append(store.byPayloadType[pt], tx)
 	}
 	ad := &StoreTx{ID: 99, Hash: "phd-advert", PayloadType: &advert}

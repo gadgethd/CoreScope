@@ -83,7 +83,7 @@ func (s *PacketStore) pollTxRewrites(limit int) error {
 	s.mu.Lock()
 	for _, r := range batch {
 		s.txRewriteCursor = r.id
-		tx := s.byTxID[r.txID]
+		tx := s.byTxID.get(r.txID)
 		if tx == nil {
 			continue
 		}

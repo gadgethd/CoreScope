@@ -32,7 +32,7 @@ func TestRepeaterUsefulness_BasicShare(t *testing.T) {
 			tx.Hash = "uf-hit"
 			store.packets = append(store.packets, tx)
 			store.byHash[tx.Hash] = tx
-			store.byTxID[tx.ID] = tx
+			store.byTxID.set(tx.ID, tx)
 			store.byPayloadType[pt] = append(store.byPayloadType[pt], tx)
 			store.byPathHop[pubkey] = append(store.byPathHop[pubkey], tx)
 			store.mu.Unlock()
@@ -82,7 +82,7 @@ func TestRepeaterUsefulness_AdvertsExcluded(t *testing.T) {
 		}
 		store.packets = append(store.packets, tx)
 		store.byHash[tx.Hash] = tx
-		store.byTxID[tx.ID] = tx
+		store.byTxID.set(tx.ID, tx)
 		store.byPayloadType[pt] = append(store.byPayloadType[pt], tx)
 		store.byPathHop[pubkey] = append(store.byPathHop[pubkey], tx)
 		store.mu.Unlock()
@@ -119,7 +119,7 @@ func TestGetRepeaterNodeStatsBatch_Parity(t *testing.T) {
 			tx.Hash = "batch-parity-hit"
 			store.packets = append(store.packets, tx)
 			store.byHash[tx.Hash] = tx
-			store.byTxID[tx.ID] = tx
+			store.byTxID.set(tx.ID, tx)
 			store.byPayloadType[pt] = append(store.byPayloadType[pt], tx)
 			store.byPathHop[pubkey] = append(store.byPathHop[pubkey], tx)
 			store.mu.Unlock()
@@ -187,7 +187,7 @@ func TestGetRepeaterNodeStatsBatch_Race(t *testing.T) {
 		tx.Hash = "race-" + string(rune('a'+i))
 		store.packets = append(store.packets, tx)
 		store.byHash[tx.Hash] = tx
-		store.byTxID[tx.ID] = tx
+		store.byTxID.set(tx.ID, tx)
 		store.byPayloadType[pt] = append(store.byPayloadType[pt], tx)
 		store.byPathHop[pubkey] = append(store.byPathHop[pubkey], tx)
 		store.mu.Unlock()

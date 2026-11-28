@@ -157,7 +157,7 @@ func TestCertainEvidenceAcrossLoadPaths(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					tx := s.byTxID[1]
+					tx := s.byTxID.get(1)
 					if tx == nil || len(tx.Observations) != 2 {
 						t.Fatal("both observations must be loaded")
 					}
@@ -305,7 +305,7 @@ func TestCertainEvidenceSurvivesObservationDedup(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				tx := s.byTxID[1]
+				tx := s.byTxID.get(1)
 				if tx == nil || len(tx.Observations) != 1 {
 					t.Fatal("same observer/path must still occupy one observation")
 				}
@@ -402,7 +402,7 @@ func TestCertainEvidenceConcurrentLateDedup(t *testing.T) {
 			<-start
 			for j := 0; j < 100; j++ {
 				s.mu.RLock()
-				certainFor(s.byTxID[1], lpRelay, pm)
+				certainFor(s.byTxID.get(1), lpRelay, pm)
 				s.mu.RUnlock()
 				s.CertainActivity([]string{lpRelay}, time.Now())
 				s.LastHeardMap([]string{lpRelay})
@@ -415,7 +415,7 @@ func TestCertainEvidenceConcurrentLateDedup(t *testing.T) {
 		s.IngestNewObservations(1, 100)
 	}
 	wg.Wait()
-	if !certainFor(s.byTxID[1], lpRelay, pm) || len(s.byTxID[1].Observations) != 1 {
+	if !certainFor(s.byTxID.get(1), lpRelay, pm) || len(s.byTxID.get(1).Observations) != 1 {
 		t.Fatal("late evidence was lost or stored as a duplicate observation")
 	}
 }

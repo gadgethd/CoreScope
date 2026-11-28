@@ -23,7 +23,7 @@ func TestRetainedRFMatchesResidentAggregatesAfterEviction(t *testing.T) {
 	server.store.maxMemoryMB = 1
 	server.store.packets = nil
 	server.store.byObserver = nil
-	server.store.byTxID = nil
+	server.store.byTxID = rowIDIndex[StoreTx]{}
 	server.store.mu.Unlock()
 
 	normalize := func(result map[string]any) {

@@ -259,8 +259,8 @@ type PacketStore struct {
 	db             *DB
 	packets        []*StoreTx                  // sorted by first_seen ASC (oldest first; newest at tail)
 	byHash         map[string]*StoreTx         // hash → *StoreTx
-	byTxID         map[int]*StoreTx            // transmission_id → *StoreTx
-	byObsID        map[int]*StoreObs           // observation_id → *StoreObs
+	byTxID         rowIDIndex[StoreTx]         // transmission_id → *StoreTx
+	byObsID        rowIDIndex[StoreObs]        // observation_id → *StoreObs
 	maxTxID        int                         // highest transmission_id in store
 	maxObsID       int                         // highest observation_id in store
 	byObserver     map[string][]*StoreObs      // observer_id → observations
@@ -803,8 +803,6 @@ func NewPacketStore(db *DB, cfg *PacketStoreConfig, cacheTTLs ...map[string]inte
 		db:            db,
 		packets:       make([]*StoreTx, 0, 65536),
 		byHash:        make(map[string]*StoreTx, 65536),
-		byTxID:        make(map[int]*StoreTx, 65536),
-		byObsID:       make(map[int]*StoreObs, 65536),
 		byObserver:    make(map[string][]*StoreObs),
 		byNode:        make(map[string][]*StoreTx),
 		byPathHop:     make(map[string][]*StoreTx),
@@ -1075,7 +1073,7 @@ func (s *PacketStore) Load() error {
 			}
 			s.byHash[hashStr] = tx
 			s.packets = append(s.packets, tx)
-			s.byTxID[txID] = tx
+			s.byTxID.set(txID, tx)
 			if txID > s.maxTxID {
 				s.maxTxID = txID
 			}
@@ -1142,7 +1140,7 @@ func (s *PacketStore) Load() error {
 				tx.LatestSeen = obs.Timestamp
 			}
 
-			s.byObsID[oid] = obs
+			s.byObsID.set(oid, obs)
 			if oid > s.maxObsID {
 				s.maxObsID = oid
 			}
@@ -1575,7 +1573,7 @@ func (s *PacketStore) loadChunk(from, to time.Time) error {
 		hopsSeen := make(map[string]bool)
 		newObsIDs := make(map[int]bool, len(batchObsIDs))
 		for k := range batchObsIDs {
-			if s.byObsID[k] == nil {
+			if s.byObsID.get(k) == nil {
 				newObsIDs[k] = true
 			}
 		}
@@ -1596,13 +1594,13 @@ func (s *PacketStore) loadChunk(from, to time.Time) error {
 			s.invalidateAdvertEvidence()
 		}
 		for k, v := range batchTxIDs {
-			if s.byTxID[k] == nil {
-				s.byTxID[k] = v
+			if s.byTxID.get(k) == nil {
+				s.byTxID.set(k, v)
 			}
 		}
 		for k, v := range batchObsIDs {
 			if newObsIDs[k] {
-				s.byObsID[k] = v
+				s.byObsID.set(k, v)
 			}
 		}
 		for observerID, obsList := range batchByObserver {
@@ -2566,8 +2564,8 @@ func (s *PacketStore) GetPerfStoreStats() map[string]interface{} {
 	totalLoaded := len(s.packets)
 	totalObs := s.totalObs
 	hashIdx := len(s.byHash)
-	txIdx := len(s.byTxID)
-	obsIdx := len(s.byObsID)
+	txIdx := s.byTxID.count
+	obsIdx := s.byObsID.count
 	observerIdx := len(s.byObserver)
 	nodeIdx := len(s.byNode)
 	pathHopIdx := len(s.byPathHop)
@@ -2884,7 +2882,7 @@ func (s *PacketStore) GetStoreMemoryBreakdown() *StoreMemoryBreakdown {
 // GetTransmissionByID returns a transmission by its DB ID, formatted as a map.
 func (s *PacketStore) GetTransmissionByID(id int) map[string]interface{} {
 	s.mu.RLock()
-	tx := s.byTxID[id]
+	tx := s.byTxID.get(id)
 	if tx == nil {
 		s.mu.RUnlock()
 		return nil
@@ -2912,7 +2910,7 @@ func (s *PacketStore) GetPacketByHash(hash string) map[string]interface{} {
 // GetPacketByID returns an observation (enriched with transmission fields) by observation ID.
 func (s *PacketStore) GetPacketByID(id int) map[string]interface{} {
 	s.mu.RLock()
-	obs := s.byObsID[id]
+	obs := s.byObsID.get(id)
 	if obs == nil {
 		s.mu.RUnlock()
 		return nil
@@ -3261,7 +3259,7 @@ func (s *PacketStore) ingestNewTransmissions(sinceID, limit int) ([]packetFields
 			}
 			s.byHash[r.hash] = tx
 			s.packets = append(s.packets, tx) // oldest-first; new items go to tail
-			s.byTxID[r.txID] = tx
+			s.byTxID.set(r.txID, tx)
 			if r.txID > s.maxTxID {
 				s.maxTxID = r.txID
 			}
@@ -3330,7 +3328,7 @@ func (s *PacketStore) ingestNewTransmissions(sinceID, limit int) ([]packetFields
 			if obs.Timestamp > tx.LatestSeen {
 				tx.LatestSeen = obs.Timestamp
 			}
-			s.byObsID[oid] = obs
+			s.byObsID.set(oid, obs)
 			if oid > s.maxObsID {
 				s.maxObsID = oid
 			}
@@ -3572,10 +3570,10 @@ func (s *PacketStore) ingestLateObservations(sinceObsID, limit int, delivered ob
 
 	for _, row := range observations {
 		obs := row.observation
-		if s.byObsID[obs.ID] != nil {
+		if s.byObsID.get(obs.ID) != nil {
 			continue
 		}
-		tx := s.byTxID[obs.TransmissionID]
+		tx := s.byTxID.get(obs.TransmissionID)
 		if tx == nil {
 			if !row.firstOfPath {
 				continue
@@ -3603,7 +3601,7 @@ func (s *PacketStore) ingestLateObservations(sinceObsID, limit int, delivered ob
 		if obs.Timestamp > tx.LatestSeen {
 			tx.LatestSeen = obs.Timestamp
 		}
-		s.byObsID[obs.ID] = obs
+		s.byObsID.set(obs.ID, obs)
 		s.maxObsID = max(s.maxObsID, obs.ID)
 		if obs.ObserverID != "" {
 			s.byObserver[obs.ObserverID] = append(s.byObserver[obs.ObserverID], obs)
@@ -3882,7 +3880,7 @@ func (s *PacketStore) transmissionsForObserver(observerIDs string, from []*Store
 				continue
 			}
 			seen[obs.TransmissionID] = true
-			tx := s.byTxID[obs.TransmissionID]
+			tx := s.byTxID.get(obs.TransmissionID)
 			if tx != nil {
 				result = append(result, tx)
 			}
@@ -4169,7 +4167,7 @@ func (s *PacketStore) nodeZeroHopRegionCounts(obsIATA map[string]string) map[str
 // iterating (e.g. handleObserverAnalytics, #1830) must use enrichObsWithTx
 // with a tx pointer resolved during that same snapshot instead.
 func (s *PacketStore) enrichObsRPJob(obs *StoreObs) (map[string]interface{}, rpJob) {
-	m := enrichObsFields(obs, s.byTxID[obs.TransmissionID])
+	m := enrichObsFields(obs, s.byTxID.get(obs.TransmissionID))
 	return m, obsRPJob(m, obs.ID)
 }
 
@@ -5236,7 +5234,7 @@ func (s *PacketStore) evictStaleInternal(rpBatch map[int][]string) int {
 			s.evictedThrough = tx.FirstSeen
 		}
 		delete(s.byHash, tx.Hash)
-		delete(s.byTxID, tx.ID)
+		s.byTxID.remove(tx.ID)
 		// Its record of indexed resolved keys goes with it (#2108), so the
 		// record stays bounded by the live transmissions.
 		delete(s.pathHopResolved, tx)
@@ -5244,7 +5242,7 @@ func (s *PacketStore) evictStaleInternal(rpBatch map[int][]string) int {
 		evictedBytes += tx.accountedBytes
 
 		for _, obs := range tx.Observations {
-			delete(s.byObsID, obs.ID)
+			s.byObsID.remove(obs.ID)
 			evictedObsIDs[obs.ID] = struct{}{}
 			evictedBytes += estimateStoreObsBytes(obs)
 			if obs.ObserverID != "" {
@@ -6581,7 +6579,7 @@ func (s *PacketStore) computeRF(ctx context.Context, region, area string, window
 			if regionObs != nil {
 				for id := range regionObs {
 					for _, obs := range s.byObserver[id] {
-						addRegional(obs, s.byTxID[obs.TransmissionID])
+						addRegional(obs, s.byTxID.get(obs.TransmissionID))
 					}
 				}
 			} else {
@@ -9906,7 +9904,7 @@ func (s *PacketStore) GetBulkHealth(limit int, region, area string) []map[string
 			for obsID := range regionObs {
 				obsList := s.byObserver[obsID]
 				for _, o := range obsList {
-					if s.byTxID[o.TransmissionID] != nil {
+					if s.byTxID.get(o.TransmissionID) != nil {
 						regionalTxIDs[o.TransmissionID] = true
 					}
 				}

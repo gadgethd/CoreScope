@@ -57,8 +57,8 @@ func setupIssue673Store(t *testing.T) (*PacketStore, *DB) {
 	ps.packets = append(ps.packets, advert, chat)
 	ps.byHash[advert.Hash] = advert
 	ps.byHash[chat.Hash] = chat
-	ps.byTxID[advert.ID] = advert
-	ps.byTxID[chat.ID] = chat
+	ps.byTxID.set(advert.ID, advert)
+	ps.byTxID.set(chat.ID, chat)
 	ps.byNode[issue673NodePK] = []*StoreTx{advert}
 	ps.mu.Unlock()
 
