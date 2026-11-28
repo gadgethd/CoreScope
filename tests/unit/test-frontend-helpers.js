@@ -3372,7 +3372,8 @@ console.log('\n=== packets.js: savedTimeWindowMin defaults ===');
         const deltaMin = (Date.now() - Date.parse(r.params.get('since'))) / 60000;
         assert.ok(deltaMin >= 15 && deltaMin < 16, `mobile shared ${value} must use 15 minutes`);
         assert.strictEqual(r.storageValue, '15');
-        assert.strictEqual(r.params.get('limit'), '1000');
+        assert.strictEqual(r.params.get('window'), '1000');
+        assert.strictEqual(r.params.get('limit'), '200');
       }
     }
   });
@@ -3390,7 +3391,8 @@ console.log('\n=== packets.js: savedTimeWindowMin defaults ===');
     assert.strictEqual(r.params.get('hash'), 'deadbeef');
     assert.strictEqual(r.params.get('groupByHash'), 'true');
     assert.strictEqual(r.params.get('since'), null, 'explicit packet selection must ignore the time cutoff');
-    assert.strictEqual(r.params.get('limit'), '1000');
+    assert.strictEqual(r.params.get('window'), '1000');
+    assert.strictEqual(r.params.get('limit'), '200');
   });
 
   test('savedTimeWindowMin preserves valid value (60)', async () => {
@@ -3419,12 +3421,14 @@ console.log('\n=== packets.js: savedTimeWindowMin defaults ===');
 
   test('PACKET_LIMIT is 1000 on mobile', async () => {
     const r = await captureInitialPacketsRequest('15', 375);
-    assert.strictEqual(r.params.get('limit'), '1000');
+    assert.strictEqual(r.params.get('window'), '1000');
+    assert.strictEqual(r.params.get('limit'), '200');
   });
 
   test('PACKET_LIMIT is 50000 on desktop', async () => {
     const r = await captureInitialPacketsRequest('15', 1366);
-    assert.strictEqual(r.params.get('limit'), '50000');
+    assert.strictEqual(r.params.get('window'), '50000');
+    assert.strictEqual(r.params.get('limit'), '200');
   });
 
   test('mobile caps large time window to 15', async () => {

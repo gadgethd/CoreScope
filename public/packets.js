@@ -755,6 +755,8 @@
   function typeName(t) { return window.PayloadLabels.api.displayName(t); }
   const isMobile = window.innerWidth <= 1024;
   const PACKET_LIMIT = isMobile ? 1000 : 50000;
+  const FIRST_PACKET_PAGE = 200;
+  let packetWindow = null;
   const DEFAULT_TIME_WINDOW = 15;
   function normalizeTimeWindow(value, fallback = DEFAULT_TIME_WINDOW) {
     // Only an explicit zero means All time; absent/empty preferences do not.
@@ -1425,6 +1427,7 @@
       var btn = e.target.closest('[data-action]');
       if (!btn) return;
       if (btn.dataset.action === 'pkt-refresh') loadPackets();
+      else if (btn.dataset.action === 'pkt-more') void loadNextPacketPage();
       else if (btn.dataset.action === 'pkt-byop') showBYOP();
       else if (btn.dataset.action === 'pkt-pause') {
         packetsPaused = !packetsPaused;
@@ -1583,6 +1586,9 @@
           }
         } else {
           // Flat mode: prepend, then evict oldest beyond the limit
+          if (packetWindow) {
+            for (const p of filtered) packetWindow.liveRows.add(observationKey(p));
+          }
           packets = filtered.concat(packets);
           if (packets.length > PACKET_LIMIT) packets.length = PACKET_LIMIT;
         }
@@ -1595,6 +1601,7 @@
 
   function destroy() {
     ++packetRequestGeneration;
+    packetWindow = null;
     ++initGeneration;
     clearTimeout(_renderTimer);
     if (wsHandler) offWS(wsHandler);
@@ -1690,8 +1697,112 @@
     return params;
   }
 
+  async function restoreExpandedPackets(hashes, request) {
+    if (groupByHash && hashes.length > 0) {
+      const expandedArr = hashes;
+      // Fetch the full packet detail (which includes per-observation rows) for each expanded hash.
+      // Previously this used `/packets?hash=X&limit=20` which returned ONE aggregate row, causing
+      // every "child" row in the table to carry the parent packet.id instead of unique observation
+      // ids — so clicking any child pointed the side pane at the same aggregate. See #866.
+      const results = await Promise.all(expandedArr.map(hash => {
+        const group = hashIndex.get(hash);
+        if (!group) return { hash, group: null, data: null };
+        return api(`/packets/${hash}`)
+          .then(data => ({ hash, group, data }))
+          .catch(() => ({ hash, group, data: null }));
+      }));
+      if (request !== packetRequestGeneration) return;
+      for (const { hash, group, data } of results) {
+        if (!group) {
+          if (!packetWindow) expandedHashes.delete(hash);
+        } else if (data) {
+          const pkt = data.packet || group;
+          // Build per-observation children. Spread (pkt, obs) so obs-level fields
+          // (id, observer_id/name, path_json, snr/rssi, timestamp, raw_hex) override
+          // the aggregate. Each child's `id` is the observation id (unique per observer).
+          const obs = data.observations || [];
+          group._children = obs.length
+            ? obs.map(o => clearParsedCache({...pkt, ...o, _isObservation: true}))
+            : [pkt];
+          group._fetchedData = { packet: pkt, observations: obs };
+          sortGroupChildren(group);
+        }
+      }
+    }
+  }
+
+  function observationKey(row) {
+    return JSON.stringify([row.hash, row.observer_id, row.timestamp || row.first_seen]);
+  }
+
+  function packetRows(records) {
+    if (groupByHash) return records;
+    const flat = [];
+    for (const packet of records) {
+      if (packet.observations && packet.observations.length > 1) {
+        for (const obs of packet.observations) {
+          flat.push(clearParsedCache({...packet, ...obs, _isObservation: true, observations: undefined}));
+        }
+      } else flat.push(packet);
+    }
+    return flat;
+  }
+
+  async function loadNextPacketPage() {
+    const view = packetWindow;
+    if (!view || view.busy) return;
+    view.busy = true;
+    view.failed = false;
+    const params = new URLSearchParams(view.params);
+    params.set('cursor', view.cursor);
+    params.set('offset', String(view.offset));
+    params.set('limit', '500');
+    try {
+      const page = await api('/packets?' + params.toString());
+      if (view !== packetWindow) return;
+      if (!Array.isArray(page.packets) || !page.packets.length || page.total !== view.total) {
+        throw new Error('Incomplete packet window');
+      }
+      // A live update can already have introduced a group from this page.
+      // Use its newer observations alongside the retained aggregate.
+      const additional = [];
+      for (const record of page.packets) {
+        const existing = hashIndex.get(record.hash);
+        if (groupByHash && existing) {
+          const liveTime = existing.latest;
+          if ((record.count || 0) >= (existing.count || 0)) Object.assign(existing, record);
+          if (liveTime && liveTime > existing.latest) existing.latest = liveTime;
+        } else {
+          hashIndex.set(record.hash, record);
+          additional.push(record);
+        }
+      }
+      for (const row of packetRows(additional)) {
+        if (groupByHash || !view.liveRows.delete(observationKey(row))) packets.push(row);
+      }
+      view.offset += page.packets.length;
+      if (!page.cursor) packetWindow = null;
+      await restoreExpandedPackets(page.packets.map(p => p.hash).filter(h => expandedHashes.has(h)), view.request);
+      if (view.request !== packetRequestGeneration) return;
+      sortPacketsArray();
+      renderTableRows();
+      await cacheResolvedPaths(additional, view.request);
+      if (view.request !== packetRequestGeneration) return;
+      await resolveHopsForPackets(additional, view.request);
+    } catch (error) {
+      if (view !== packetWindow) return;
+      // An expired or superseded view must restart at the first page.
+      if (error.status === 409) { await loadPackets(); return; }
+      view.failed = true;
+    } finally {
+      view.busy = false;
+      if (view.request === packetRequestGeneration) renderTableRows();
+    }
+  }
+
   async function loadPackets() {
     const request = ++packetRequestGeneration;
+    packetWindow = null;
     try {
       const windowMin = normalizeTimeWindow(document.getElementById('fTimeWindow')?.value, savedTimeWindowMin);
       const params = buildPacketsParams({
@@ -1703,28 +1814,24 @@
         limit: PACKET_LIMIT,
       });
 
-      const data = await api('/packets?' + params.toString());
+      params.set('window', String(PACKET_LIMIT));
+      params.set('limit', String(FIRST_PACKET_PAGE));
+      let data = await api('/packets?' + params.toString());
       if (request !== packetRequestGeneration) return;
-      packets = data.packets || [];
-      hashIndex = new Map();
-      for (const p of packets) { if (p.hash) hashIndex.set(p.hash, p); }
-      totalCount = data.total || packets.length;
-
-      // When ungrouped, flatten observations inline (single API call, no N+1)
-      if (!groupByHash) {
-        const flat = [];
-        for (const p of packets) {
-          if (p.observations && p.observations.length > 1) {
-            for (const o of p.observations) {
-              flat.push(clearParsedCache({...p, ...o, _isObservation: true, observations: undefined}));
-            }
-          } else {
-            flat.push(p);
-          }
-        }
-        packets = flat;
-        totalCount = flat.length;
+      // Servers predating window support still provide the complete legacy view.
+      if (!data.cursor && !data.windowed && data.total > (data.packets || []).length) {
+        params.delete('window');
+        params.set('limit', String(PACKET_LIMIT));
+        data = await api('/packets?' + params.toString());
+        if (request !== packetRequestGeneration) return;
       }
+      const records = data.packets || [];
+      packets = packetRows(records);
+      hashIndex = new Map();
+      for (const p of records) { if (p.hash) hashIndex.set(p.hash, p); }
+      totalCount = data.total ?? records.length;
+      packetWindow = data.cursor ? { params, cursor: data.cursor, offset: records.length,
+        total: totalCount, request, busy: false, failed: false, liveRows: new Set() } : null;
 
       // #1693 — hop resolution is OFF the critical path. Previously
       // cacheResolvedPaths() + resolveHops() each chained through
@@ -1751,39 +1858,8 @@
       // Don't await — let rows render with hex hops, then upgrade in place.
       void hopJob;
 
-      // Restore expanded group children (parallel fetch, Map lookup)
-      if (groupByHash && expandedHashes.size > 0) {
-        const expandedArr = [...expandedHashes];
-        // Fetch the full packet detail (which includes per-observation rows) for each expanded hash.
-        // Previously this used `/packets?hash=X&limit=20` which returned ONE aggregate row, causing
-        // every "child" row in the table to carry the parent packet.id instead of unique observation
-        // ids — so clicking any child pointed the side pane at the same aggregate. See #866.
-        const results = await Promise.all(expandedArr.map(hash => {
-          const group = hashIndex.get(hash);
-          if (!group) return { hash, group: null, data: null };
-          return api(`/packets/${hash}`)
-            .then(data => ({ hash, group, data }))
-            .catch(() => ({ hash, group, data: null }));
-        }));
-        if (request !== packetRequestGeneration) return;
-        for (const { hash, group, data } of results) {
-          if (!group) {
-            expandedHashes.delete(hash);
-          } else if (data) {
-            const pkt = data.packet || group;
-            // Build per-observation children. Spread (pkt, obs) so obs-level fields
-            // (id, observer_id/name, path_json, snr/rssi, timestamp, raw_hex) override
-            // the aggregate. Each child's `id` is the observation id (unique per observer).
-            const obs = data.observations || [];
-            group._children = obs.length
-              ? obs.map(o => clearParsedCache({...pkt, ...o, _isObservation: true}))
-              : [pkt];
-            group._fetchedData = { packet: pkt, observations: obs };
-            sortGroupChildren(group);
-          }
-        }
-      }
-
+      await restoreExpandedPackets([...expandedHashes], request);
+      if (request !== packetRequestGeneration) return;
       sortPacketsArray();
       renderLeft();
     } catch (e) {
@@ -1814,6 +1890,7 @@
       <div class="page-header">
         <h2>Latest Packets <span class="count">(${totalCount})</span></h2>
         <div>
+          <button class="btn-icon" id="pktMore" data-action="pkt-more" hidden>Load older packets</button>
           <button class="btn-icon" data-action="pkt-refresh" title="Refresh" aria-label="Refresh"><svg class="ph-icon" aria-hidden="true"><use href="/icons/phosphor-sprite.svg#ph-arrow-clockwise"/></svg></button>
           <button class="btn-icon" id="pktPauseBtn" data-action="pkt-pause" title="Pause live updates" aria-label="Pause live updates"><svg class="ph-icon" aria-hidden="true"><use href="/icons/phosphor-sprite.svg#ph-pause"/></svg></button>
           <button class="btn-icon" data-action="pkt-byop" title="Bring Your Own Packet" aria-label="Bring Your Own Packet - paste raw packet hex for analysis" aria-haspopup="dialog"><svg class="ph-icon" aria-hidden="true"><use href="/icons/phosphor-sprite.svg#ph-package"/></svg> BYOP</button>
@@ -3312,7 +3389,20 @@
       pfCount.style.display = 'none';
     }
 
-    if (countEl) countEl.textContent = `(${displayPackets.length})`;
+    if (countEl) countEl.textContent = packetWindow
+      ? `(${displayPackets.length} shown · ${packetWindow.total} transmissions at refresh)` : `(${displayPackets.length})`;
+    const more = document.getElementById('pktMore');
+    if (more) {
+      more.hidden = !packetWindow;
+      more.disabled = Boolean(packetWindow?.busy);
+      more.textContent = packetWindow?.failed ? 'Retry older packets' : 'Load older packets';
+    }
+    // Global client-side filters and sorts need the complete retained window.
+    if (packetWindow && !packetWindow.busy && !packetWindow.failed &&
+        (filters._packetFilter || filters.type || filters.myNodes || expandedHashes.size ||
+         (_packetSortColumn && (_packetSortColumn !== 'time' || _packetSortDirection !== 'desc')))) {
+      void loadNextPacketPage();
+    }
 
     if (!displayPackets.length) {
       _displayPackets = [];

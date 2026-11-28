@@ -31,6 +31,7 @@ const memBreakdownNote = "Per-component *MB count string content + one Go string
 
 // Server holds shared state for route handlers.
 type Server struct {
+	packetWindows    packetWindows
 	publicProjection *publicProjectionReader
 	projectionChild  bool
 	db               *DB
@@ -1228,7 +1229,34 @@ func (s *Server) handlePackets(w http.ResponseWriter, r *http.Request) {
 	grouped := r.URL.Query().Get("groupByHash") == "true"
 	var result *PacketResult
 	var err error
+	cursor := r.URL.Query().Get("cursor")
+	scope := windowScope(r.URL.Query())
+	windowSize := queryInt(r, "window", 0)
 	switch {
+	case cursor != "":
+		entry, ok := s.packetWindows.get(cursor, scope)
+		if !ok {
+			writeError(w, http.StatusConflict, errPacketWindow.Error())
+			return
+		}
+		result, err = s.continuePacketWindow(r.Context(), entry, q, grouped)
+		if err == nil && q.Offset+len(result.Packets) < len(entry.ids) {
+			result.Cursor = cursor
+		}
+	case windowSize > 0 && s.store != nil && s.db != nil:
+		if q.Offset != 0 {
+			writeError(w, http.StatusBadRequest, "first window page must start at zero")
+			return
+		}
+		// The query's limit applies to the HTTP page, separately from the window.
+		q.windowSize = min(windowSize, 50000)
+		if s.cfg.ListLimits.PacketsMax > 0 {
+			q.windowSize = min(q.windowSize, s.cfg.ListLimits.PacketsMax)
+		}
+		result, err = s.store.queryRetainedPackets(r.Context(), q, grouped, nil)
+		if err == nil && len(result.windowIDs) > len(result.Packets) {
+			result.Cursor = s.packetWindows.remember(result.windowIDs, result.Total, scope)
+		}
 	case s.store != nil && (s.store.packetHistoryRequired() || (!grouped && q.unfilteredFlatPage())):
 		result, err = s.store.queryRetainedPackets(r.Context(), q, grouped, nil)
 	case s.store != nil && grouped:
@@ -1240,6 +1268,14 @@ func (s *Server) handlePackets(w http.ResponseWriter, r *http.Request) {
 	default:
 		result, err = s.db.QueryPackets(q)
 	}
+	if err == nil && result != nil && (cursor != "" || (windowSize > 0 && s.db != nil && s.store != nil)) {
+		result.Windowed = true
+	}
+	if err == errPacketWindow {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+
 	if err != nil {
 		writeError(w, 500, err.Error())
 		return
