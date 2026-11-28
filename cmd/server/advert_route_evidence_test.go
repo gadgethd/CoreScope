@@ -216,17 +216,17 @@ func TestAdvertRouteEvidencePollRetryAndUnknownTransmission(t *testing.T) {
 	if s.advertEvidenceCursor != before+1 {
 		t.Fatal("feed ignored batch limit")
 	}
-	if s.byTxID[2] != nil {
+	if s.byTxID.get(2) != nil {
 		t.Fatal("feed should not retain unknown transmissions")
 	}
 	if err := s.pollAdvertEvidence(500); err != nil {
 		t.Fatal(err)
 	}
-	if s.byTxID[1].AdvertRouteEvidence != 3 {
+	if s.byTxID.get(1).AdvertRouteEvidence != 3 {
 		t.Fatal("retry missed known transmission's late evidence")
 	}
 	s.IngestNewFromDB(1, 100)
-	if tx := s.byTxID[2]; tx == nil || tx.AdvertRouteEvidence != 3 {
+	if tx := s.byTxID.get(2); tx == nil || tx.AdvertRouteEvidence != 3 {
 		t.Fatalf("load after feed consumed unknown event lost mask: %+v", tx)
 	}
 }
@@ -244,7 +244,7 @@ func TestAdvertRouteEvidenceStartupHandoffAndChunkMerge(t *testing.T) {
 	if err := s.LoadChunked(1); err != nil {
 		t.Fatal(err)
 	}
-	if s.byTxID[1].AdvertRouteEvidence != 3 {
+	if s.byTxID.get(1).AdvertRouteEvidence != 3 {
 		t.Fatal("startup handoff lost pre-load event")
 	}
 	if err := s.loadChunk(time.Now().Add(-time.Hour), time.Now()); err != nil {
@@ -272,11 +272,11 @@ func TestAdvertRouteEvidenceEvictionReload(t *testing.T) {
 	s.packets[0].LatestSeen = s.packets[0].FirstSeen
 	n := s.EvictStale()
 	s.mu.Unlock()
-	if n != 1 || s.byTxID[1] != nil {
+	if n != 1 || s.byTxID.get(1) != nil {
 		t.Fatalf("eviction removed %d, want 1", n)
 	}
 	s.IngestNewFromDB(0, 100)
-	if tx := s.byTxID[1]; tx == nil || tx.AdvertRouteEvidence != 3 {
+	if tx := s.byTxID.get(1); tx == nil || tx.AdvertRouteEvidence != 3 {
 		t.Fatalf("reload lost persisted mask: %+v", tx)
 	}
 }
@@ -371,7 +371,7 @@ func TestAdvertRouteEvidenceTableAppearsAfterStartup(t *testing.T) {
 	if err := s.Load(); err != nil {
 		t.Fatal(err)
 	}
-	if s.byTxID[1].AdvertRouteEvidence != 0 {
+	if s.byTxID.get(1).AdvertRouteEvidence != 0 {
 		t.Fatal("legacy load invented evidence")
 	}
 	s.GetRelayAirtimeShareWithWindow(TimeWindow{})
@@ -401,7 +401,7 @@ func TestAdvertRouteEvidencePollRejectsPartialBatch(t *testing.T) {
 	if err := s.pollAdvertEvidence(500); err == nil {
 		t.Fatal("corrupt feed row accepted")
 	}
-	if s.advertEvidenceCursor != before || s.byTxID[1].AdvertRouteEvidence != 1 {
+	if s.advertEvidenceCursor != before || s.byTxID.get(1).AdvertRouteEvidence != 1 {
 		t.Fatal("partial failed batch changed evidence or cursor")
 	}
 	if _, err := w.Exec(`DELETE FROM advert_route_evidence WHERE bit=3; PRAGMA ignore_check_constraints=OFF`); err != nil {
@@ -410,7 +410,7 @@ func TestAdvertRouteEvidencePollRejectsPartialBatch(t *testing.T) {
 	if err := s.pollAdvertEvidence(500); err != nil {
 		t.Fatal(err)
 	}
-	if s.byTxID[1].AdvertRouteEvidence != 3 {
+	if s.byTxID.get(1).AdvertRouteEvidence != 3 {
 		t.Fatal("retry lost valid event preceding corrupt row")
 	}
 }

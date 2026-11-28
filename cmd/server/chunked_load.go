@@ -375,21 +375,19 @@ func (s *PacketStore) LoadChunked(chunkSize int) error {
 		}
 	}
 
-	// Pre-size the startup indexes to the filtered row count, clamped by
+	// Pre-size the hash index and packet slice to the filtered row count, clamped by
 	// the same memory budget as the walk, so a large cold load does not
 	// pay map/slice doubling churn (old+new buckets coexisting until GC
 	// catches up) on top of the retained rows. Only while the store is
 	// empty: a reload into a live store keeps its existing capacity.
 	if totalInDB > 0 {
 		s.mu.Lock()
-		if len(s.packets) == 0 && len(s.byHash) == 0 && len(s.byTxID) == 0 && len(s.byObsID) == 0 {
+		if len(s.packets) == 0 && len(s.byHash) == 0 && s.byTxID.count == 0 && s.byObsID.count == 0 {
 			n := totalInDB
 			if maxPackets > 0 && int64(n) > maxPackets {
 				n = int(maxPackets)
 			}
 			s.byHash = make(map[string]*StoreTx, n)
-			s.byTxID = make(map[int]*StoreTx, n)
-			s.byObsID = make(map[int]*StoreObs, n)
 			s.packets = make([]*StoreTx, 0, n)
 		}
 		s.mu.Unlock()
@@ -635,7 +633,7 @@ func (s *PacketStore) scanAndMergeChunk(rows *sql.Rows, relayPM *prefixMap, cold
 			}
 			s.byHash[hashStr] = tx
 			s.packets = append(s.packets, tx)
-			s.byTxID[txID] = tx
+			s.byTxID.set(txID, tx)
 			if txID > s.maxTxID {
 				s.maxTxID = txID
 			}
@@ -706,7 +704,7 @@ func (s *PacketStore) scanAndMergeChunk(rows *sql.Rows, relayPM *prefixMap, cold
 				tx.LatestSeen = obs.Timestamp
 			}
 
-			s.byObsID[oid] = obs
+			s.byObsID.set(oid, obs)
 			if oid > s.maxObsID {
 				s.maxObsID = oid
 			}

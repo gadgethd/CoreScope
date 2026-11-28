@@ -2248,7 +2248,7 @@ func TestPerObservationRawHexEnrich(t *testing.T) {
 
 	// Check enriched observations
 	for _, obs := range tx.Observations {
-		m := store.enrichObsWithTx(obs, store.byTxID[obs.TransmissionID])
+		m := store.enrichObsWithTx(obs, store.byTxID.get(obs.TransmissionID))
 		rh, _ := m["raw_hex"].(string)
 		ceAssertNoRaw(t, obs)
 		// Hot-store enrichment uses the representative frame for both.

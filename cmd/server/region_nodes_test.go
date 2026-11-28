@@ -49,7 +49,7 @@ func addToStore(ps *PacketStore, txs ...*StoreTx) {
 	for _, tx := range txs {
 		ps.packets = append(ps.packets, tx)
 		ps.byHash[tx.Hash] = tx
-		ps.byTxID[tx.ID] = tx
+		ps.byTxID.set(tx.ID, tx)
 		if tx.PayloadType != nil {
 			ps.byPayloadType[*tx.PayloadType] = append(ps.byPayloadType[*tx.PayloadType], tx)
 		}

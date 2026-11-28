@@ -185,8 +185,8 @@ func TestLoadChunkedOrderedDedupMultiObs(t *testing.T) {
 	if len(store.packets) != 12 {
 		t.Fatalf("distinct tx count wrong: got %d, want 12", len(store.packets))
 	}
-	if store.totalObs != wantObs || len(store.byObsID) != wantObs {
-		t.Fatalf("observation count wrong: totalObs=%d byObsID=%d, want %d", store.totalObs, len(store.byObsID), wantObs)
+	if store.totalObs != wantObs || store.byObsID.count != wantObs {
+		t.Fatalf("observation count wrong: totalObs=%d byObsID=%d, want %d", store.totalObs, store.byObsID.count, wantObs)
 	}
 	if want := []int{5, 5, 2}; !reflect.DeepEqual(chunks, want) {
 		t.Fatalf("chunk callbacks must count distinct transmissions: got %v, want %v", chunks, want)
@@ -224,8 +224,8 @@ func TestLoadChunkedIncludesIDZero(t *testing.T) {
 	if err := store.LoadChunked(2); err != nil {
 		t.Fatalf("LoadChunked: %v", err)
 	}
-	if len(store.packets) != 4 || store.byTxID[0] == nil {
-		t.Fatalf("id=0 must load: packets=%d byTxID[0]=%v", len(store.packets), store.byTxID[0])
+	if len(store.packets) != 4 || store.byTxID.get(0) == nil {
+		t.Fatalf("id=0 must load: packets=%d byTxID[0]=%v", len(store.packets), store.byTxID.get(0))
 	}
 	if want := []int{2, 2}; !reflect.DeepEqual(chunks, want) {
 		t.Fatalf("chunk sizes with id=0 row: got %v, want %v", chunks, want)
@@ -253,8 +253,8 @@ func TestLoadChunkedPresizesEmptyStoreOnly(t *testing.T) {
 	if got := cap(store.packets); got != 12 {
 		t.Fatalf("reload must keep existing capacity: cap=%d, want 12", got)
 	}
-	if len(store.packets) != 12 || len(store.byObsID) != 12 {
-		t.Fatalf("reload duplicated rows: packets=%d byObsID=%d", len(store.packets), len(store.byObsID))
+	if len(store.packets) != 12 || store.byObsID.count != 12 {
+		t.Fatalf("reload duplicated rows: packets=%d byObsID=%d", len(store.packets), store.byObsID.count)
 	}
 }
 

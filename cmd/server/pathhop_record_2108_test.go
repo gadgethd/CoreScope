@@ -170,7 +170,7 @@ func TestPathHopResolvedRecordAcrossRebuild_2108(t *testing.T) {
 	goneOnly := strings.Repeat("e", 64) // a relay only the removed transmission went through
 	store.indexResolvedPathHops(gone, []string{goneOnly}, map[string]bool{}, nil, nil)
 	store.packets = store.packets[1:]
-	delete(store.byTxID, gone.ID)
+	store.byTxID.remove(gone.ID)
 	delete(store.byHash, gone.Hash)
 
 	store.mu.Lock()

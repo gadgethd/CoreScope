@@ -3005,7 +3005,7 @@ func (s *Server) handleObserverAnalytics(w http.ResponseWriter, r *http.Request)
 	// #1830: also resolve each referenced transmission's *StoreTx under
 	// this same RLock. s.store.byTxID is guarded by s.store.mu (writes
 	// from ingest/eviction); reading it after RUnlock — as the loop below
-	// used to via s.store.byTxID[...] and enrichObs() — races with those
+	// used to via s.store.byTxID and enrichObs() — races with those
 	// writers. Keyed by TransmissionID (not by observation index) since
 	// multiple observations can share one transmission.
 	// #2237: the values are copies (txAnalyticsFields), since the
@@ -3014,7 +3014,7 @@ func (s *Server) handleObserverAnalytics(w http.ResponseWriter, r *http.Request)
 	txByID := make(map[int]*StoreTx, len(obsSnapshot))
 	for _, obs := range obsSnapshot {
 		if _, ok := txByID[obs.TransmissionID]; !ok {
-			txByID[obs.TransmissionID] = txAnalyticsFields(s.store.byTxID[obs.TransmissionID])
+			txByID[obs.TransmissionID] = txAnalyticsFields(s.store.byTxID.get(obs.TransmissionID))
 		}
 	}
 	s.store.mu.RUnlock()

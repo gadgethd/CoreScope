@@ -62,7 +62,7 @@ func TestObserverAnalyticsRetainedParityAfterEviction(t *testing.T) {
 	srv.store.maxMemoryMB = 1
 	srv.store.byObserver = make(map[string][]*StoreObs)
 	srv.store.packets = nil
-	srv.store.byTxID = make(map[int]*StoreTx)
+	srv.store.byTxID = rowIDIndex[StoreTx]{}
 	srv.store.mu.Unlock()
 	getJSON(t, router, "/api/observers/obs1/analytics?days=7", &retained)
 	a, _ := json.Marshal(resident)

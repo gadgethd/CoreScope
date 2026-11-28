@@ -13,8 +13,6 @@ func makeTestStore(count int, startTime time.Time, intervalMin int) *PacketStore
 	store := &PacketStore{
 		packets:       make([]*StoreTx, 0, count),
 		byHash:        make(map[string]*StoreTx, count),
-		byTxID:        make(map[int]*StoreTx, count),
-		byObsID:       make(map[int]*StoreObs, count*2),
 		byObserver:    make(map[string][]*StoreObs),
 		byNode:        make(map[string][]*StoreTx),
 		nodeHashes:    newNodeSets(),
@@ -60,14 +58,14 @@ func makeTestStore(count int, startTime time.Time, intervalMin int) *PacketStore
 			}
 			tx.Observations = append(tx.Observations, obs)
 			tx.ObservationCount++
-			store.byObsID[obsID] = obs
+			store.byObsID.set(obsID, obs)
 			store.byObserver[obsIDStr] = append(store.byObserver[obsIDStr], obs)
 			store.totalObs++
 		}
 
 		store.packets = append(store.packets, tx)
 		store.byHash[hash] = tx
-		store.byTxID[txID] = tx
+		store.byTxID.set(txID, tx)
 		store.byPayloadType[pt] = append(store.byPayloadType[pt], tx)
 
 		// Index by node
@@ -116,15 +114,15 @@ func TestEvictStale_TimeBasedEviction(t *testing.T) {
 	if len(store.byHash) != 50 {
 		t.Fatalf("expected 50 in byHash, got %d", len(store.byHash))
 	}
-	if len(store.byTxID) != 50 {
-		t.Fatalf("expected 50 in byTxID, got %d", len(store.byTxID))
+	if store.byTxID.count != 50 {
+		t.Fatalf("expected 50 in byTxID, got %d", store.byTxID.count)
 	}
 	// 50 remaining * 2 obs each = 100 obs
 	if store.totalObs != 100 {
 		t.Fatalf("expected 100 obs remaining, got %d", store.totalObs)
 	}
-	if len(store.byObsID) != 100 {
-		t.Fatalf("expected 100 in byObsID, got %d", len(store.byObsID))
+	if store.byObsID.count != 100 {
+		t.Fatalf("expected 100 in byObsID, got %d", store.byObsID.count)
 	}
 	if atomic.LoadInt64(&store.evicted) != 50 {
 		t.Fatalf("expected evicted counter=50, got %d", atomic.LoadInt64(&store.evicted))
@@ -251,8 +249,6 @@ func TestEvictStale_CleansResolvedPathNodeIndexes(t *testing.T) {
 	store := &PacketStore{
 		packets:              make([]*StoreTx, 0),
 		byHash:               make(map[string]*StoreTx),
-		byTxID:               make(map[int]*StoreTx),
-		byObsID:              make(map[int]*StoreObs),
 		byObserver:           make(map[string][]*StoreObs),
 		byNode:               make(map[string][]*StoreTx),
 		nodeHashes:           newNodeSets(),
@@ -297,8 +293,8 @@ func TestEvictStale_CleansResolvedPathNodeIndexes(t *testing.T) {
 
 	store.packets = append(store.packets, tx)
 	store.byHash[tx.Hash] = tx
-	store.byTxID[tx.ID] = tx
-	store.byObsID[obs.ID] = obs
+	store.byTxID.set(tx.ID, tx)
+	store.byObsID.set(obs.ID, obs)
 	store.byObserver["obs0"] = append(store.byObserver["obs0"], obs)
 
 	// Index relay via decode-window simulation

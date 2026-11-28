@@ -1118,8 +1118,8 @@ func TestObserverAnalytics_ConcurrentByTxIDMutation_1830(t *testing.T) {
 				}
 				srv.store.mu.Lock()
 				id := base*100000 + n
-				srv.store.byTxID[id] = &StoreTx{ID: id, PayloadType: intPtr(4)}
-				delete(srv.store.byTxID, id-1)
+				srv.store.byTxID.set(id, &StoreTx{ID: id, PayloadType: intPtr(4)})
+				srv.store.byTxID.remove(id - 1)
 				srv.store.mu.Unlock()
 				n++
 			}

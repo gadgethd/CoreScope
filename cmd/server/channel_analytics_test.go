@@ -13,8 +13,6 @@ func newChannelTestStore(packets []*StoreTx) *PacketStore {
 	ps := &PacketStore{
 		packets:        packets,
 		byHash:         make(map[string]*StoreTx),
-		byTxID:         make(map[int]*StoreTx),
-		byObsID:        make(map[int]*StoreObs),
 		byObserver:     make(map[string][]*StoreObs),
 		byNode:         make(map[string][]*StoreTx),
 		byPathHop:      make(map[string][]*StoreTx),

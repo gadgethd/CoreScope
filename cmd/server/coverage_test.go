@@ -468,13 +468,13 @@ func TestMaxTransmissionIDIncremental(t *testing.T) {
 	// Verify incremental field matches brute-force iteration
 	store.mu.RLock()
 	bruteMaxTx := 0
-	for id := range store.byTxID {
+	for id := range store.byTxID.all {
 		if id > bruteMaxTx {
 			bruteMaxTx = id
 		}
 	}
 	bruteMaxObs := 0
-	for id := range store.byObsID {
+	for id := range store.byObsID.all {
 		if id > bruteMaxObs {
 			bruteMaxObs = id
 		}
@@ -1866,7 +1866,7 @@ func TestEnrichObs(t *testing.T) {
 
 	// Find an observation from the loaded store
 	var obs *StoreObs
-	for _, o := range store.byObsID {
+	for _, o := range store.byObsID.all {
 		obs = o
 		break
 	}
@@ -1874,7 +1874,7 @@ func TestEnrichObs(t *testing.T) {
 		t.Skip("no observations loaded")
 	}
 
-	enriched := store.enrichObsWithTx(obs, store.byTxID[obs.TransmissionID])
+	enriched := store.enrichObsWithTx(obs, store.byTxID.get(obs.TransmissionID))
 	if enriched["observer_id"] == nil {
 		t.Error("expected observer_id")
 	}
@@ -3704,7 +3704,7 @@ func TestStoreGetPacketByID(t *testing.T) {
 
 	// Get an observation ID from the store
 	var obsID int
-	for id := range store.byObsID {
+	for id := range store.byObsID.all {
 		obsID = id
 		break
 	}

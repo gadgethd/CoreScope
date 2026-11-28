@@ -182,8 +182,8 @@ func TestTrackedBytes_PathKnownAfterCreate(t *testing.T) {
 	store.trackedBytes += rechargeTx(tx)
 	store.packets = append(store.packets, tx)
 	store.byHash[tx.Hash] = tx
-	store.byTxID[tx.ID] = tx
-	store.byObsID[obs.ID] = obs
+	store.byTxID.set(tx.ID, tx)
+	store.byObsID.set(obs.ID, obs)
 
 	if want := estimateStoreTxBytes(tx) + estimateStoreObsBytes(obs); store.trackedBytes != want {
 		t.Fatalf("trackedBytes = %d, want %d (path costs missing?)", store.trackedBytes, want)
