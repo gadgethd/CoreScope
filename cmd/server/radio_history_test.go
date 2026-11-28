@@ -26,7 +26,7 @@ func TestRadioAt(t *testing.T) {
 				{Radio: "869.618,62.5,8,8", FirstSeen: "2026-10-25T09:30:00Z"},
 				{Radio: "869.432,62.5,7,5", FirstSeen: "2026-10-28T00:05:00Z"},
 			},
-			byID:  map[string][]RadioStint{"b": {{RadioID: "b", Radio: "868.1,125,9,5", FirstSeen: "2026-10-26T00:00:00Z"}}},
+			byID: map[string][]RadioStint{"b": {{RadioID: "b", Radio: "868.1,125,9,5", FirstSeen: "2026-10-26T00:00:00Z"}}},
 		},
 		"ONE": {main: []RadioStint{{Radio: "869.432,62.5,7,5", FirstSeen: "2026-10-01T00:00:00Z"}}},
 	}}
