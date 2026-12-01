@@ -253,3 +253,40 @@ func TestPartialIdxTxLastSeenZero_FullIndexDropped(t *testing.T) {
 		t.Fatalf("legacy idx_tx_last_seen must be dropped after partial index is in place (#1740); still present as %q", legacyName)
 	}
 }
+
+func TestAudioBucketIndexSurvivesLegacyJSONAndSupportsSizeLookup(t *testing.T) {
+	db := minimalDB(t)
+	for _, decoded := range []string{"{", `{"type":"UNKNOWN"}`, `{"type":5}`, `{"type":"ACK"}`} {
+		if _, err := db.Exec("INSERT INTO transmissions(raw_hex,hash,first_seen,payload_type,decoded_json) VALUES('aa',?,'old',3,?)", decoded, decoded); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ensureServerIndexes(db); err != nil {
+		t.Fatal(err)
+	}
+	query := "SELECT id FROM transmissions WHERE raw_hex <> '' AND " + AudioTypeSQL + " = 'ACK' ORDER BY length(raw_hex),id"
+	var count int
+	if err := db.QueryRow("SELECT COUNT(*) FROM (" + query + ")").Scan(&count); err != nil || count != 4 {
+		t.Fatalf("legacy type fallback count %d, err %v", count, err)
+	}
+	rows, err := db.Query("EXPLAIN QUERY PLAN " + query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var detail string
+	for rows.Next() {
+		var id, parent, auxiliary int
+		var step string
+		if err := rows.Scan(&id, &parent, &auxiliary, &step); err != nil {
+			t.Fatal(err)
+		}
+		detail += step
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(detail, "idx_tx_audio_bucket") || strings.Contains(detail, "TEMP B-TREE") {
+		t.Fatalf("audio quantile lookup lacks its ordered index: %s", detail)
+	}
+}

@@ -1,0 +1,35 @@
+package main
+
+import (
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestAudioBucketsRetainSizeQuantilesAfterEviction(t *testing.T) {
+	srv, router := setupTestServer(t)
+	for i := 0; i < 19; i++ {
+		_, err := srv.db.conn.Exec("INSERT INTO transmissions(raw_hex,hash,first_seen,payload_type,decoded_json) VALUES(?,?,?,?,?)", strings.Repeat("AB", 1+i/2), fmt.Sprintf("audio-%d", i), "2026-01-01T00:00:00Z", 3, `{"type":"AUDIO_FIXTURE"}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv.store = NewPacketStore(srv.db, nil)
+	if err := srv.store.Load(); err != nil {
+		t.Fatal(err)
+	}
+	var resident, retained AudioLabBucketsResponse
+	getJSON(t, router, "/api/audio-lab/buckets", &resident)
+	srv.store.mu.Lock()
+	srv.store.maxMemoryMB = 1
+	srv.store.packets = nil
+	srv.store.mu.Unlock()
+	getJSON(t, router, "/api/audio-lab/buckets", &retained)
+	if got := retained.Buckets["AUDIO_FIXTURE"]; len(got) != 8 {
+		t.Fatalf("got %d size quantiles", len(got))
+	}
+	if !reflect.DeepEqual(resident, retained) {
+		t.Fatal("retained size quantiles, order or observation metadata differ from resident results")
+	}
+}
