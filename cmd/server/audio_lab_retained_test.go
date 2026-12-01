@@ -52,3 +52,26 @@ func TestAudioTypeIndexMatchesEveryFirmwareFallback(t *testing.T) {
 		}
 	}
 }
+
+func TestPacketStoreCeilingPreservesConfiguredRetentionAndSmallerLimits(t *testing.T) {
+	cfg := &Config{}
+	capPacketStore(cfg, 0)
+	if cfg.PacketStore != nil {
+		t.Fatal("default changed unconfigured store")
+	}
+	capPacketStore(cfg, 64)
+	if cfg.PacketStore.MaxMemoryMB != 64 {
+		t.Fatal("unbounded store did not acquire ceiling")
+	}
+	cfg.PacketStore.RetentionHours = 7
+	cfg.PacketStore.MaxMemoryMB = 16
+	capPacketStore(cfg, 64)
+	if cfg.PacketStore.MaxMemoryMB != 16 || cfg.PacketStore.RetentionHours != 7 {
+		t.Fatal("operator retention or tighter limit changed")
+	}
+	cfg.PacketStore.MaxMemoryMB = 128
+	capPacketStore(cfg, 64)
+	if cfg.PacketStore.MaxMemoryMB != 64 {
+		t.Fatal("deployment ceiling exceeded")
+	}
+}
