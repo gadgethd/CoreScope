@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/meshcore-analyzer/dbschema"
 )
 
 func TestAudioBucketsRetainSizeQuantilesAfterEviction(t *testing.T) {
@@ -31,5 +33,22 @@ func TestAudioBucketsRetainSizeQuantilesAfterEviction(t *testing.T) {
 	}
 	if !reflect.DeepEqual(resident, retained) {
 		t.Fatal("retained size quantiles, order or observation metadata differ from resident results")
+	}
+}
+
+func TestAudioTypeIndexMatchesEveryFirmwareFallback(t *testing.T) {
+	db := setupTestDB(t)
+	for pt := 0; pt < 16; pt++ {
+		want := payloadTypeNames[pt]
+		if want == "" {
+			want = "UNKNOWN"
+		}
+		var got string
+		query := "SELECT " + dbschema.AudioTypeSQL + " FROM (SELECT ? AS payload_type, ? AS decoded_json)"
+		for _, decoded := range []string{"{", `{"type":"UNKNOWN"}`, `{"type":false}`, `{}`} {
+			if err := db.conn.QueryRow(query, pt, decoded).Scan(&got); err != nil || got != want {
+				t.Fatalf("payload type %d: got %q, want %q, err %v", pt, got, want, err)
+			}
+		}
 	}
 }
