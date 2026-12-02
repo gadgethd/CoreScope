@@ -1077,12 +1077,16 @@ func buildForceReconnectFn(client mqtt.Client, tag string) func() {
 // Live MQTT jobs have no error return to their buffer. Report failures here
 // while the Store/transaction owners retain the exact write-error counts.
 func handleMQTTMessage(store *Store, tag string, source MQTTSource, m mqtt.Message, channelKeys map[string]string, regionSet *regionKeySet, cfg *Config) {
-	if err := handleMessage(store, tag, source, m, channelKeys, regionSet, cfg); err != nil {
+	if err := handleMessageWithWriter(store, tag, source, m, channelKeys, regionSet, cfg, (*Store).writeMQTTObservation); err != nil {
 		log.Printf("MQTT [%s] handler error: %v", tag, err)
 	}
 }
 
-func handleMessage(store *Store, tag string, source MQTTSource, m mqtt.Message, channelKeys map[string]string, regionSet *regionKeySet, cfg *Config) (writeErr error) {
+func handleMessage(store *Store, tag string, source MQTTSource, m mqtt.Message, channelKeys map[string]string, regionSet *regionKeySet, cfg *Config) error {
+	return handleMessageWithWriter(store, tag, source, m, channelKeys, regionSet, cfg, (*Store).withOwnedObservationFullTx)
+}
+
+func handleMessageWithWriter(store *Store, tag string, source MQTTSource, m mqtt.Message, channelKeys map[string]string, regionSet *regionKeySet, cfg *Config, write func(*Store, context.Context, func(*Store) error) error) (writeErr error) {
 	// Liveness watchdog (#1212): record receipt before any processing so a
 	// slow handler still counts as "source is alive". Cheap atomic store.
 	markLivenessForTag(tag, time.Now())
@@ -1282,7 +1286,7 @@ func handleMessage(store *Store, tag string, source MQTTSource, m mqtt.Message, 
 		// never nest a live observation transaction inside that owner.
 		return apply(store)
 	}
-	return store.withOwnedObservationFullTx(context.Background(), apply)
+	return write(store, context.Background(), apply)
 }
 
 // handlePacketObservation uses the supplied packet executor for every packet
