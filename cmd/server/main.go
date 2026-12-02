@@ -86,11 +86,12 @@ func main() {
 	}
 
 	var (
-		configDir string
-		port      int
-		dbPath    string
-		publicDir string
-		pollMs    int
+		configDir    string
+		port         int
+		dbPath       string
+		publicDir    string
+		pollMs       int
+		storeCeiling int
 	)
 
 	flag.StringVar(&configDir, "config-dir", ".", "Directory containing config.json")
@@ -98,13 +99,18 @@ func main() {
 	flag.StringVar(&dbPath, "db", "", "SQLite database path (overrides config/env)")
 	flag.StringVar(&publicDir, "public", "public", "Directory to serve static files from")
 	flag.IntVar(&pollMs, "poll-ms", 1000, "SQLite poll interval for WebSocket broadcast (ms)")
+	flag.IntVar(&storeCeiling, "packet-store-max-mib", 0, "Upper bound on the resident packet store in MiB (0 uses config)")
 	flag.Parse()
+	if storeCeiling < 0 {
+		log.Fatal("packet-store-max-mib must be nonnegative")
+	}
 
 	// Load config
 	cfg, err := LoadConfig(configDir)
 	if err != nil {
 		log.Printf("[config] warning: %v (using defaults)", err)
 	}
+	capPacketStore(cfg, storeCeiling)
 	warnClientRxAppURL(cfg)
 
 	// CLI flags override config
@@ -686,4 +692,18 @@ func isSafeStaticPath(urlPath, rawPath string) bool {
 		}
 	}
 	return true
+}
+
+// capPacketStore lets a fixed-memory deployment set its resident-data ceiling
+// without rewriting the operator's projection or shortening retained history.
+func capPacketStore(cfg *Config, ceiling int) {
+	if ceiling == 0 {
+		return
+	}
+	if cfg.PacketStore == nil {
+		cfg.PacketStore = &PacketStoreConfig{}
+	}
+	if cfg.PacketStore.MaxMemoryMB <= 0 || cfg.PacketStore.MaxMemoryMB > ceiling {
+		cfg.PacketStore.MaxMemoryMB = ceiling
+	}
 }

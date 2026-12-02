@@ -2,9 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log"
 	"sync/atomic"
 	"time"
+
+	"github.com/mattn/go-sqlite3"
 )
 
 // One packet observation, including observer metadata.
@@ -45,7 +49,12 @@ func (s *Store) withOwnedObservationFullTx(ctx context.Context, apply func(*Stor
 	}
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
-		return s.observationAdmissionError("begin", err)
+		var sqliteErr sqlite3.Error
+		admissionErr := s.observationAdmissionError("begin", err)
+		if errors.As(err, &sqliteErr) && sqliteErr.Code == sqlite3.ErrBusy {
+			return &busyObservationReservation{admissionErr}
+		}
+		return admissionErr
 	}
 	defer tx.Rollback()
 	if err := ctx.Err(); err != nil {
@@ -113,4 +122,32 @@ func (s *Store) withOwnedObservationFullTx(ctx context.Context, apply func(*Stor
 func (s *Store) observationAdmissionError(operation string, err error) error {
 	s.Stats.WriteErrors.Add(1)
 	return fmt.Errorf("packet observation %s: %w", operation, err)
+}
+
+// A busy BEGIN IMMEDIATE has not executed the packet callback or committed any rows.
+type busyObservationReservation struct{ error }
+
+func (e *busyObservationReservation) Unwrap() error { return e.error }
+
+// MQTT jobs enter a FIFO before they reach the SQLite writer. Keep the currently
+// accepted packet in that FIFO position while a competing writer owns the lock.
+// Replay and cursor-backed sources already have their own retry boundaries.
+func (s *Store) writeMQTTObservation(ctx context.Context, apply func(*Store) error) error {
+	waiting := false
+	for {
+		err := s.withOwnedObservationFullTx(ctx, apply)
+		var busy *busyObservationReservation
+		if !errors.As(err, &busy) {
+			return err
+		}
+		if !waiting {
+			log.Print("MQTT packet waiting for SQLite writer reservation")
+			waiting = true
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }

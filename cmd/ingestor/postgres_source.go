@@ -170,7 +170,9 @@ func buildPgLedgerBatchQuery(src PostgresSource, cursor pgSourceState, batchSize
 	// The candidate CTE is MATERIALIZED so the planner walks the ledger cursor
 	// in seq order and early-stops at the batch size, instead of hash-scanning
 	// the full ledger/packets history on every poll. Packets are then probed
-	// per candidate through a CROSS JOIN LATERAL (observation_id index).
+	// per candidate. Keep a cursor row even for a filtered packet so a whole
+	// page without raw data cannot strand the reader. The global readiness
+	// and coverage fences still suppress the entire page, including cursors.
 	var b strings.Builder
 	args := []interface{}{cursor.LastSeq}
 	netArg := 0
@@ -188,14 +190,14 @@ func buildPgLedgerBatchQuery(src PostgresSource, cursor pgSourceState, batchSize
   ORDER BY l.seq
   LIMIT $%d
 )
-SELECT p.time, p.topic, p.raw_hex, p.snr, p.rssi,
+SELECT COALESCE(p.time, 'epoch'::timestamptz) AS time, COALESCE(p.topic, '') AS topic, COALESCE(p.raw_hex, '') AS raw_hex, p.snr, p.rssi,
        COALESCE(p.payload->>'direction', '') AS direction,
        COALESCE(n.name, '') AS origin_name,
-       c.observation_id::text AS obs_id, c.seq,
+       COALESCE(p.observation_id::text, '') AS obs_id, c.seq,
        COALESCE(p.network,''), COALESCE(p.rx_node_id,''), COALESCE(p.src_node_id,''),
        COALESCE(p.path_hashes,ARRAY[]::text[]), COALESCE(p.path_hash_size_bytes,0)
 FROM candidates c
-CROSS JOIN LATERAL (
+LEFT JOIN LATERAL (
   SELECT p.* FROM packets p
   WHERE p.observation_id = c.observation_id AND p.time = c.observed_at
     AND p.raw_hex IS NOT NULL AND p.raw_hex <> ''`, len(args)))
@@ -207,7 +209,7 @@ CROSS JOIN LATERAL (
 	}
 	b.WriteString(`
   LIMIT 1
-) p
+) p ON TRUE
 LEFT JOIN nodes n ON n.public_key = p.rx_node_id
 WHERE EXISTS (SELECT 1 FROM ingest_observation_ledger_coverage
               WHERE singleton = TRUE AND version = 1)`)
@@ -319,9 +321,26 @@ func redactPgDSN(dsn string) string {
 	return dsn
 }
 
-// scanPgRows drains a result set into pgRows.
-func scanPgRows(rows *sql.Rows, ledger bool) ([]pgRow, error) {
-	out := make([]pgRow, 0, 64)
+type pgPage struct {
+	records []pgRow
+	scanned int
+	lastSeq int64
+}
+
+// nextState advances the ledger across the whole committed page. The legacy
+// time/identity pair continues to describe the last actual packet.
+func (p pgPage) nextState(state pgSourceState) pgSourceState {
+	if len(p.records) > 0 {
+		last := p.records[len(p.records)-1]
+		state.LastTime = last.Time.UTC().Format(time.RFC3339Nano)
+		state.LastObsID = last.ObsID
+	}
+	state.LastSeq = p.lastSeq
+	return state
+}
+
+func scanPgRows(rows *sql.Rows, ledger bool) (pgPage, error) {
+	page := pgPage{records: make([]pgRow, 0, 64)}
 	for rows.Next() {
 		var (
 			r         pgRow
@@ -335,7 +354,14 @@ func scanPgRows(rows *sql.Rows, ledger bool) ([]pgRow, error) {
 			err = rows.Scan(&r.Time, &r.Topic, &r.RawHex, &snr, &rssi, &r.Direction, &r.OriginName, &r.ObsID)
 		}
 		if err != nil {
-			return nil, err
+			return pgPage{}, err
+		}
+		page.scanned++
+		if ledger {
+			page.lastSeq = r.Seq
+			if r.RawHex == "" {
+				continue
+			}
 		}
 		if snr.Valid {
 			v := snr.Float64
@@ -345,9 +371,9 @@ func scanPgRows(rows *sql.Rows, ledger bool) ([]pgRow, error) {
 			v := rssi.Float64
 			r.RSSI = &v
 		}
-		out = append(out, r)
+		page.records = append(page.records, r)
 	}
-	return out, rows.Err()
+	return page, rows.Err()
 }
 
 // runPostgresSource drives one configured PostgresSource. Intended to run in
@@ -526,7 +552,7 @@ func runPostgresSource(store *Store, src PostgresSource, keySet *channelKeySet, 
 			}
 			continue
 		}
-		batch, serr := scanPgRows(rows, ledgerAvailable)
+		page, serr := scanPgRows(rows, ledgerAvailable)
 		rows.Close()
 		cancel()
 		if serr != nil {
@@ -545,7 +571,7 @@ func runPostgresSource(store *Store, src PostgresSource, keySet *channelKeySet, 
 		backoff = time.Second
 		markReceiptForTag(tag, time.Now())
 
-		if len(batch) == 0 {
+		if page.scanned == 0 {
 			status.MarkPacket(time.Now())
 			time.Sleep(pollInterval)
 			continue
@@ -555,6 +581,7 @@ func runPostgresSource(store *Store, src PostgresSource, keySet *channelKeySet, 
 			time.Sleep(25 * time.Millisecond)
 		}
 
+		batch := page.records
 		droppedBefore := ingestBuffer.Dropped()
 		batchStart := time.Now()
 		completed := make([]<-chan error, 0, len(batch))
@@ -605,15 +632,7 @@ func runPostgresSource(store *Store, src PostgresSource, keySet *channelKeySet, 
 			}
 		}
 
-		last := batch[len(batch)-1]
-		nextState := pgSourceState{
-			PolicyGeneration:   state.PolicyGeneration,
-			PolicyFingerprint:  state.PolicyFingerprint,
-			ProjectionRevision: state.ProjectionRevision,
-			LastTime:           last.Time.UTC().Format(time.RFC3339Nano),
-			LastObsID:          last.ObsID,
-			LastSeq:            last.Seq,
-		}
+		nextState := page.nextState(state)
 		if err := finishSourceBatch(completed, admissionFailed || ingestBuffer.Dropped() > droppedBefore,
 			func() error { return savePgSourceState(statePath, nextState) }); err != nil {
 			log.Printf("[pg:%s] batch incomplete (cursor held for retry): %v", tag, err)
@@ -625,12 +644,12 @@ func runPostgresSource(store *Store, src PostgresSource, keySet *channelKeySet, 
 
 		elapsed := time.Since(batchStart)
 		if src.MaxRowsPerSec > 0 {
-			minDur := time.Duration(float64(len(batch)) / float64(src.MaxRowsPerSec) * float64(time.Second))
+			minDur := time.Duration(float64(page.scanned) / float64(src.MaxRowsPerSec) * float64(time.Second))
 			if elapsed < minDur {
 				time.Sleep(minDur - elapsed)
 			}
 		}
-		if len(batch) < batchSize {
+		if page.scanned < batchSize {
 			// Caught up with the head of the table — switch to poll cadence.
 			time.Sleep(pollInterval)
 		} else {
