@@ -364,51 +364,19 @@ func (p *corePublicProjection) Batch(ctx context.Context, records []publicProjec
 	}
 	cutoff := time.Now().UTC().AddDate(0, 0, -p.retentionDays)
 	allowed := make([]publicProjectionRecord, 0, len(records))
-	for _, record := range records {
-		if !publicObservationID.MatchString(record.ObservationID) || record.ObservationID == pgZeroObsID {
-			return errors.New("public projection requires stable upstream identity")
-		}
-		if !policy.allows(record.participant()) {
-			continue
-		}
-		var envelope pgEnvelope
-		if err := json.Unmarshal(record.Payload, &envelope); err != nil {
-			return err
-		}
-		observed, err := time.Parse(time.RFC3339Nano, envelope.Timestamp)
-		if err != nil {
-			return err
-		}
-		if observed.Before(cutoff) {
-			continue
-		}
-		var previousJSON []byte
-		err = p.store.db.QueryRow(`SELECT record FROM public_projection_journal WHERE observation_id=?`, record.ObservationID).Scan(&previousJSON)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		if err == nil {
-			var previous publicProjectionRecord
-			if err := json.Unmarshal(previousJSON, &previous); err != nil {
-				return err
+	// Journal a bounded page in one ordinary FULL transaction. Reads in the
+	// same page see earlier records, including duplicates from paired sources.
+	for start := 0; start < len(records); start += publicProjectionReplayBatchSize {
+		page := records[start:min(start+publicProjectionReplayBatchSize, len(records))]
+		if err := p.store.WriterTx("public_projection", func(tx *sql.Tx) error {
+			accepted, err := journalPublicProjectionPage(tx, policy, cutoff, page)
+			if err == nil {
+				allowed = append(allowed, accepted...)
 			}
-			record, err = enrichPublicProjectionRecord(record, previous)
-			if err != nil {
-				return err
-			}
-		}
-		if !policy.allows(record.participant()) {
-			continue
-		}
-		raw, err := json.Marshal(record)
-		if err != nil {
+			return err
+		}); err != nil {
 			return err
 		}
-		if _, err := p.store.db.Exec(`INSERT INTO public_projection_journal(observation_id,observed_at,record)
-   VALUES(?,?,?) ON CONFLICT(observation_id) DO UPDATE SET record=excluded.record`, record.ObservationID, envelope.Timestamp, raw); err != nil {
-			return err
-		}
-		allowed = append(allowed, record)
 	}
 	for _, record := range allowed {
 		if err := p.apply(p.store, record); err != nil {
@@ -418,4 +386,55 @@ func (p *corePublicProjection) Batch(ctx context.Context, records []publicProjec
 	_, err = p.store.db.Exec(`UPDATE public_projection_state SET generation=?,ready=1,policy_fingerprint=? WHERE singleton=1`,
 		policy.generation, policy.fingerprint)
 	return err
+}
+
+func journalPublicProjectionPage(tx *sql.Tx, policy *corePublicPolicy, cutoff time.Time, records []publicProjectionRecord) ([]publicProjectionRecord, error) {
+	allowed := make([]publicProjectionRecord, 0, len(records))
+	for _, record := range records {
+		if !publicObservationID.MatchString(record.ObservationID) || record.ObservationID == pgZeroObsID {
+			return nil, errors.New("public projection requires stable upstream identity")
+		}
+		if !policy.allows(record.participant()) {
+			continue
+		}
+		var envelope pgEnvelope
+		if err := json.Unmarshal(record.Payload, &envelope); err != nil {
+			return nil, err
+		}
+		observed, err := time.Parse(time.RFC3339Nano, envelope.Timestamp)
+		if err != nil {
+			return nil, err
+		}
+		if observed.Before(cutoff) {
+			continue
+		}
+		var previousJSON []byte
+		err = tx.QueryRow(`SELECT record FROM public_projection_journal WHERE observation_id=?`, record.ObservationID).Scan(&previousJSON)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if err == nil {
+			var previous publicProjectionRecord
+			if err := json.Unmarshal(previousJSON, &previous); err != nil {
+				return nil, err
+			}
+			record, err = enrichPublicProjectionRecord(record, previous)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if !policy.allows(record.participant()) {
+			continue
+		}
+		raw, err := json.Marshal(record)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(`INSERT INTO public_projection_journal(observation_id,observed_at,record)
+   VALUES(?,?,?) ON CONFLICT(observation_id) DO UPDATE SET record=excluded.record`, record.ObservationID, envelope.Timestamp, raw); err != nil {
+			return nil, err
+		}
+		allowed = append(allowed, record)
+	}
+	return allowed, nil
 }

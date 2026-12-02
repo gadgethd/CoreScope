@@ -69,11 +69,88 @@ func readCoreLedgerFixture(t *testing.T, db *sql.DB, state pgSourceState) []pgRo
 		t.Fatal(err)
 	}
 	defer rows.Close()
-	batch, err := scanPgRows(rows, true)
+	page, err := scanPgRows(rows, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return batch
+	return page.records
+}
+
+// A full candidate page can contain only ledger entries whose packet is
+// absent or lacks raw data. Coverage and policy fences may block progress;
+// filtered rows within a ready page must not block later eligible packets.
+func TestCoreLedgerProgressAcrossFilteredPages(t *testing.T) {
+	db := corePostgresFixture(t)
+	_, err := db.Exec(`
+		CREATE TABLE public_visibility_state(singleton boolean PRIMARY KEY, generation bigint);
+		CREATE TABLE packet_visibility_materialization_state(singleton boolean PRIMARY KEY, visibility_generation bigint);
+		CREATE TABLE privacy_rematerialization_queue(status text);
+		CREATE FUNCTION meshcore_path_is_valid(text[],integer) RETURNS boolean LANGUAGE SQL AS 'SELECT true';
+		CREATE FUNCTION meshcore_path_matches_private(text,text,text,text[],integer) RETURNS boolean LANGUAGE SQL AS $$ SELECT COALESCE($3 = 'excluded-fixture', false) $$;
+		INSERT INTO public_visibility_state VALUES(true,1);
+		INSERT INTO packet_visibility_materialization_state VALUES(true,1);
+		INSERT INTO ingest_observation_ledger(observation_id,observed_at)
+		SELECT md5(i::text)::uuid, '2020-01-01Z'::timestamptz FROM generate_series(1,6) i;
+		INSERT INTO packets(observation_id,time,topic,raw_hex,src_node_id)
+		SELECT observation_id, observed_at, 'test', CASE seq WHEN 2 THEN '' WHEN 3 THEN 'AA' WHEN 4 THEN 'CC' WHEN 6 THEN 'BB' END,
+		       CASE seq WHEN 4 THEN 'excluded-fixture' END
+		FROM ingest_observation_ledger WHERE seq IN (2,3,4,6);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(state pgSourceState) pgPage {
+		t.Helper()
+		query, args := buildPgLedgerBatchQuery(PostgresSource{}, state, 2)
+		rows, err := db.Query(query, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		page, err := scanPgRows(rows, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+	exec := func(query string) {
+		t.Helper()
+		if _, err := db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := pgSourceState{PolicyGeneration: 1, LastTime: "2019-01-01T00:00:00Z", LastObsID: pgZeroObsID}
+	if page := read(state); page.scanned != 0 {
+		t.Fatal("advanced without ledger coverage")
+	}
+	exec("INSERT INTO ingest_observation_ledger_coverage VALUES(true,1)")
+	exec("INSERT INTO privacy_rematerialization_queue VALUES('pending')")
+	if page := read(state); page.scanned != 0 {
+		t.Fatal("advanced during rematerialization")
+	}
+	exec("DELETE FROM privacy_rematerialization_queue")
+	exec("UPDATE public_visibility_state SET generation=2")
+	if page := read(state); page.scanned != 0 {
+		t.Fatal("advanced past a materialization generation mismatch")
+	}
+	exec("UPDATE packet_visibility_materialization_state SET visibility_generation=2")
+	page := read(state)
+	if page.scanned != 2 || len(page.records) != 0 || page.lastSeq != 2 {
+		t.Fatalf("empty page scanned=%d records=%d seq=%d", page.scanned, len(page.records), page.lastSeq)
+	}
+	next := page.nextState(state)
+	if next.LastObsID != state.LastObsID || next.LastTime != state.LastTime || next.PolicyGeneration != state.PolicyGeneration {
+		t.Fatal("filtered page changed packet or policy state")
+	}
+	for i, seq := range []int64{3, 6} {
+		page = read(next)
+		if page.scanned != 2 || len(page.records) != 1 || page.records[0].Seq != seq || page.lastSeq != int64(4+2*i) {
+			t.Fatalf("unexpected page after %d", next.LastSeq)
+		}
+		next = page.nextState(next)
+	}
+	if page = read(next); page.scanned != 0 || len(page.records) != 0 {
+		t.Fatal("replayed a drained page")
+	}
 }
 
 func ingestCorePGFixture(t *testing.T, store *Store, batch []pgRow) {
