@@ -10,6 +10,7 @@ import (
 )
 
 func TestPublicProjectionIncompleteJournalPageRemainsUnpublished(t *testing.T) {
+	resetScopeMatchCounters(t)
 	store, err := OpenStore(filepath.Join(t.TempDir(), "journal.db"))
 	if err != nil {
 		t.Fatal(err)
