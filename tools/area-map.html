@@ -75,7 +75,7 @@ L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 19
 }).addTo(map);
 
-let areaLayers = {};   // key -> { polygon: L.Layer, nodes: L.LayerGroup }
+let areaLayers = Object.create(null);   // key -> { polygon: L.Layer, nodes: L.LayerGroup }
 let allNodeLayer = L.layerGroup();
 let areas = [];
 let allNodes = [];
@@ -93,7 +93,7 @@ async function load() {
 
   // Clean up existing layers
   Object.values(areaLayers).forEach(g => { map.removeLayer(g.poly); map.removeLayer(g.nodes); });
-  areaLayers = {};
+  areaLayers = Object.create(null);
   allNodeLayer.clearLayers();
   map.removeLayer(allNodeLayer);
   document.getElementById('area-list').innerHTML = '';
@@ -149,6 +149,11 @@ function getLatLngs(area) {
   return [];
 }
 
+function escapeHtml(s) {
+  if (s == null) return '';
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
 function buildSidebar() {
   const list = document.getElementById('area-list');
   list.innerHTML = '';
@@ -159,10 +164,10 @@ function buildSidebar() {
     item.innerHTML = `
       <div class="area-swatch" style="background:${color}55;border-color:${color}"></div>
       <div style="flex:1;min-width:0">
-        <div class="area-label">${area.label || area.key}</div>
-        <div class="area-key">${area.key}</div>
+        <div class="area-label">${escapeHtml(area.label || area.key)}</div>
+        <div class="area-key">${escapeHtml(area.key)}</div>
       </div>
-      <input type="checkbox" class="area-check" data-key="${area.key}" checked/>
+      <input type="checkbox" class="area-check" data-key="${escapeHtml(area.key)}" checked/>
     `;
     item.querySelector('.area-check').addEventListener('change', e => {
       toggleArea(area.key, e.target.checked);
@@ -179,7 +184,7 @@ function buildSidebar() {
       weight: 2,
       opacity: 0.8
     }).addTo(map);
-    poly.bindTooltip(area.label || area.key, { permanent: false, sticky: true });
+    poly.bindTooltip(escapeHtml(area.label || area.key), { permanent: false, sticky: true });
 
     // Nodes filtered to this area (server-side)
     const nodesGroup = L.layerGroup().addTo(map);
@@ -205,10 +210,10 @@ async function loadAreaNodes(areaKey, color, group) {
         weight: 2
       });
       marker.bindPopup(`<div class="node-popup">
-        <strong>${n.name || n.public_key?.slice(0,8) || '?'}</strong><br>
-        Key: ${n.public_key?.slice(0,16) || '—'}…<br>
+        <strong>${escapeHtml(n.name || n.public_key?.slice(0,8) || '?')}</strong><br>
+        Key: ${escapeHtml(n.public_key?.slice(0,16) || '—')}…<br>
         GPS: ${n.lat?.toFixed(5)}, ${n.lon?.toFixed(5)}<br>
-        Area: <em>${areaKey}</em>
+        Area: <em>${escapeHtml(areaKey)}</em>
       </div>`);
       group.addLayer(marker);
     });
@@ -232,8 +237,8 @@ function buildNodeLayer() {
       weight: 1
     });
     marker.bindPopup(`<div class="node-popup">
-      <strong>${n.name || n.public_key?.slice(0,8) || '?'}</strong><br>
-      Key: ${n.public_key?.slice(0,16) || '—'}…<br>
+      <strong>${escapeHtml(n.name || n.public_key?.slice(0,8) || '?')}</strong><br>
+      Key: ${escapeHtml(n.public_key?.slice(0,16) || '—')}…<br>
       GPS: ${lat.toFixed(5)}, ${lon.toFixed(5)}
     </div>`);
     allNodeLayer.addLayer(marker);
