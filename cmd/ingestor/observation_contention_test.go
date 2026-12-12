@@ -258,3 +258,51 @@ func TestOwnedObservationWriterFailureReportedByActualBufferedCallback(t *testin
 		t.Fatal("reporting double-counted failure or committed a partial packet")
 	}
 }
+
+func TestBufferedMQTTPacketSurvivesWriterBusyTimeout(t *testing.T) {
+	s := ownedObservationStore(t)
+	reader := observationWALReader(t, s.path)
+	_, release := observationExternalWriter(t, s)
+	buffer := NewIngestBuffer(2)
+	buffer.Start()
+	buffer.Ready()
+	t.Cleanup(func() {
+		release()
+		buffer.Stop()
+		select {
+		case <-buffer.Done():
+		case <-time.After(8 * time.Second):
+			t.Error("buffer did not finish after the competing writer released")
+		}
+	})
+	buffer.Submit(func() {
+		handleMQTTMessage(s, "owned", MQTTSource{}, &mockMessage{
+			topic: "meshcore/LHR/OBS/packets", payload: []byte(`{"raw":"0d00aabbccdd"}`),
+		}, nil, nil, &Config{})
+	})
+	following := make(chan struct{})
+	buffer.Submit(func() { close(following) })
+	deadline := time.Now().Add(8 * time.Second)
+	for s.Stats.WriteErrors.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if s.Stats.WriteErrors.Load() == 0 {
+		t.Fatal("the real SQLite writer never exhausted its busy timeout")
+	}
+	select {
+	case <-following:
+		t.Fatal("later FIFO work passed an uncommitted observation")
+	default:
+	}
+	observationNoPartialPacket(t, reader, s)
+	release()
+	select {
+	case <-following:
+	case <-time.After(4 * time.Second):
+		t.Fatal("admitted observation did not resume after the writer released")
+	}
+	if s.Stats.WALCommits.Load() != 1 || s.Stats.ObservationsInserted.Load() != 1 ||
+		ownedObservationCount(t, s, "transmissions") != 1 || ownedObservationCount(t, s, "observations") != 1 {
+		t.Fatal("the accepted packet must commit exactly once before the next job")
+	}
+}

@@ -3226,6 +3226,16 @@ func (s *Server) handleIATACoords(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAudioLabBuckets(w http.ResponseWriter, r *http.Request) {
 	buckets := map[string][]AudioLabPacket{}
 
+	if s.store != nil && s.store.packetHistoryRequired() {
+		buckets, err := s.store.db.retainedAudioBuckets(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "Audio Lab history unavailable")
+			return
+		}
+		writeJSON(w, AudioLabBucketsResponse{Buckets: buckets})
+		return
+	}
+
 	if s.store != nil {
 		// Use in-memory store (matches Node.js pktStore.packets approach)
 		s.store.mu.RLock()
@@ -3255,6 +3265,9 @@ func (s *Server) handleAudioLabBuckets(w http.ResponseWriter, r *http.Request) {
 		// outside the lock.
 		for typeName, pkts := range byType {
 			sort.Slice(pkts, func(i, j int) bool {
+				if len(pkts[i].RawHex) == len(pkts[j].RawHex) {
+					return pkts[i].ID < pkts[j].ID
+				}
 				return len(pkts[i].RawHex) < len(pkts[j].RawHex)
 			})
 			count := min(8, len(pkts))
@@ -3271,20 +3284,7 @@ func (s *Server) handleAudioLabBuckets(w http.ResponseWriter, r *http.Request) {
 		for typeName, picks := range byType {
 			picked := make([]AudioLabPacket, 0, len(picks))
 			for _, tx := range picks {
-				pt := 0
-				if tx.PayloadType != nil {
-					pt = *tx.PayloadType
-				}
-				picked = append(picked, AudioLabPacket{
-					Hash:             strOrNil(tx.Hash),
-					RawHex:           strOrNil(tx.RawHex),
-					DecodedJSON:      strOrNil(tx.DecodedJSON),
-					ObservationCount: max(tx.ObservationCount, 1),
-					PayloadType:      pt,
-					PathJSON:         strOrNil(tx.displayObservation().PathJSON),
-					ObserverID:       strOrNil(tx.displayObservation().ObserverID),
-					Timestamp:        strOrNil(tx.FirstSeen),
-				})
+				picked = append(picked, audioPacket(tx))
 			}
 			buckets[typeName] = picked
 		}

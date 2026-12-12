@@ -254,8 +254,19 @@ func TableHasColumn(db Querier, table, column string) (bool, error) {
 
 // ─── ensure_* helpers (writer side) ────────────────────────────────────────
 
+// AudioTypeSQL matches the web packet decoder's type-name fallback. Both the
+// writer's index and the read-only web query must use the same expression.
+const AudioTypeSQL = `COALESCE(CASE WHEN json_valid(decoded_json) THEN
+    CASE WHEN json_type(decoded_json,'$.type') = 'text' THEN
+    NULLIF(NULLIF(json_extract(decoded_json,'$.type'), ''),'UNKNOWN') END END,
+    CASE payload_type WHEN 0 THEN 'REQ' WHEN 1 THEN 'RESPONSE' WHEN 2 THEN 'TXT_MSG'
+    WHEN 3 THEN 'ACK' WHEN 4 THEN 'ADVERT' WHEN 5 THEN 'GRP_TXT' WHEN 6 THEN 'GRP_DATA'
+    WHEN 7 THEN 'ANON_REQ' WHEN 8 THEN 'PATH' WHEN 9 THEN 'TRACE' WHEN 10 THEN 'MULTIPART'
+    WHEN 11 THEN 'CONTROL' WHEN 15 THEN 'RAW_CUSTOM' ELSE 'UNKNOWN' END)`
+
 func ensureServerIndexes(rw *sql.DB) error {
 	stmts := []string{
+		`CREATE INDEX IF NOT EXISTS idx_tx_audio_bucket ON transmissions(` + AudioTypeSQL + `, length(raw_hex), id) WHERE raw_hex <> ''`,
 		`CREATE INDEX IF NOT EXISTS idx_transmissions_first_seen ON transmissions(first_seen)`,
 		`CREATE INDEX IF NOT EXISTS idx_transmissions_hash ON transmissions(hash)`,
 		`CREATE INDEX IF NOT EXISTS idx_transmissions_payload_type ON transmissions(payload_type)`,
