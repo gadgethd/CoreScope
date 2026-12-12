@@ -122,7 +122,7 @@ L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
 }).addTo(map);
 
 // ---- state ----
-let areaLayers = {};
+let areaLayers = Object.create(null);
 let allNodeLayer = L.layerGroup();
 let areas = [];
 let allNodes = [];
@@ -146,7 +146,7 @@ async function load() {
   setStatus('Loading…');
 
   Object.values(areaLayers).forEach(g => { map.removeLayer(g.poly); map.removeLayer(g.nodes); });
-  areaLayers = {};
+  areaLayers = Object.create(null);
   allNodeLayer.clearLayers();
   map.removeLayer(allNodeLayer);
   document.getElementById('area-list').innerHTML = '';
@@ -200,10 +200,10 @@ function buildSidebar() {
     item.innerHTML = `
       <div class="area-swatch" style="background:${color}33;border:1px solid ${color}"></div>
       <div style="flex:1;min-width:0">
-        <div class="area-label">${area.label || area.key}</div>
-        <div class="area-key">${area.key}</div>
+        <div class="area-label">${escapeHtml(area.label || area.key)}</div>
+        <div class="area-key">${escapeHtml(area.key)}</div>
       </div>
-      <input type="checkbox" class="area-check" data-key="${area.key}" checked/>
+      <input type="checkbox" class="area-check" data-key="${escapeHtml(area.key)}" checked/>
     `;
     item.querySelector('.area-check').addEventListener('change', e => toggleArea(area.key, e.target.checked));
     list.appendChild(item);
@@ -211,7 +211,7 @@ function buildSidebar() {
     const lls = getLatLngs(area);
     if (!lls.length) return;
     const poly = L.polygon(lls, { color, fillColor: color, fillOpacity: 0.1, weight: 2 }).addTo(map);
-    poly.bindTooltip(area.label || area.key, { sticky: true });
+    poly.bindTooltip(escapeHtml(area.label || area.key), { sticky: true });
 
     const nodesGroup = L.layerGroup().addTo(map);
     loadAreaNodes(area.key, color, nodesGroup);
