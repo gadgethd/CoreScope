@@ -337,7 +337,7 @@ func (s *PacketStore) readNodeHopAnalytics(ctx context.Context, pubkey string, d
 	graph := s.graph.Load()
 	var packets []NodeHopPacket
 	var ambiguous int
-	if s.packetHistoryRequired() {
+	if s.packetHistoryRequired() && !s.indexCovers(fromISO) {
 		var readErr error
 		retained := func(yield func(*StoreTx) bool) {
 			readErr = s.visitRetainedHopHistory(ctx, pubkey, fromISO, func(tx *StoreTx) { yield(tx) })

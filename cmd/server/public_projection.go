@@ -20,12 +20,13 @@ import (
 // server checks current upstream authority and the local completed epoch for
 // every read batch. A cache is never a source of authorization.
 type publicProjectionReader struct {
-	server     *Server
-	client     *http.Client
-	mu         sync.Mutex
-	generation int64
-	routes     *mux.Router
-	store      *PacketStore
+	server       *Server
+	client       *http.Client
+	mu           sync.Mutex
+	generation   int64
+	routes       *mux.Router
+	store        *PacketStore
+	stopEviction func()
 	// lastFailureUnix rate-limits build/epoch failure logging so a stale
 	// authority cannot flood the log at request rate.
 	lastFailureUnix atomic.Int64
@@ -121,6 +122,7 @@ func (p *publicProjectionReader) routesFor(generation int64) (*mux.Router, error
 	var store *PacketStore
 	if parent.store != nil {
 		store = NewPacketStore(parent.db, parent.cfg.PacketStore, parent.cfg.CacheTTL)
+		store.configurePublicIndex()
 		started := time.Now()
 		if err := store.Load(); err != nil {
 			return nil, err
@@ -144,6 +146,13 @@ func (p *publicProjectionReader) routesFor(generation int64) (*mux.Router, error
 	child.RegisterRoutes(routes)
 	// Swap a whole read/cache generation. Existing requests retain their old
 	// generation but must pass the final authoritative check before returning.
+	if p.stopEviction != nil {
+		p.stopEviction()
+		p.stopEviction = nil
+	}
+	if store != nil && store.publicIndex {
+		p.stopEviction = store.StartEvictionTicker()
+	}
 	p.generation, p.routes, p.store = generation, routes, store
 	return routes, nil
 }
@@ -235,4 +244,29 @@ func (p *publicProjectionReader) middleware(next http.Handler) http.Handler {
 		w.WriteHeader(response.status)
 		_, _ = w.Write(response.body.Bytes())
 	})
+}
+
+// Projection stores use Load without the main server's background fill. A
+// time-bounded index needs the entire configured range from the outset.
+func (s *PacketStore) configurePublicIndex() {
+	if s.maxMemoryMB == 0 && s.retentionHours > 0 {
+		s.hotStartupHours = 0
+		s.publicIndex = true
+	}
+}
+
+// Keep unbounded and older requests on the archive. The index belongs to
+// this projection generation only, never to the parent server.
+func (s *PacketStore) indexCovers(since string) bool {
+	if !s.publicIndex {
+		return false
+	}
+	start, ok := parseStoreTime(since)
+	if !ok {
+		return false
+	}
+	s.mu.RLock()
+	edge, _ := s.coverageStart(time.Now().UTC())
+	s.mu.RUnlock()
+	return !edge.After(start.Add(coverageSlack))
 }
