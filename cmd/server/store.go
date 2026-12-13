@@ -245,6 +245,7 @@ func (tx *StoreTx) decodedSenderPubkey() string {
 // All other locks are acquired independently (no nesting).
 // When adding new lock acquisitions, respect this ordering.
 type PacketStore struct {
+	publicIndex bool
 	// Lock order: advertEvidenceMu -> mu -> cacheMu. The feed and mask
 	// loading share this gate, preventing a late event/chunk-merge race.
 	advertEvidenceMu       sync.Mutex
@@ -2438,7 +2439,9 @@ func distinctObserverIatas(headerIATA string, observations []*StoreObs) []string
 // GetStoreStats returns aggregate counts for the complete packet history.
 func (s *PacketStore) GetStoreStats() (*Stats, error) {
 	st := &Stats{}
-	if s.packetHistoryRequired() {
+	// Public dashboard totals describe the indexed window. Avoid a full
+	// archive deduplication scan on every navigation refresh.
+	if !s.publicIndex && s.packetHistoryRequired() {
 		var err error
 		st.TotalTransmissions, st.TotalObservations, err = s.db.retainedPacketCounts()
 		if err != nil {
@@ -6506,7 +6509,7 @@ func (s *PacketStore) GetAnalyticsRFWithWindow(region, area string, window TimeW
 }
 
 func (s *PacketStore) readAnalyticsRF(ctx context.Context, region, area string, window TimeWindow) (packetFields, error) {
-	retained := s.packetHistoryRequired()
+	retained := s.packetHistoryRequired() && !s.indexCovers(window.Since)
 	if !retained && region == "" && area == "" && window.IsZero() {
 		s.analyticsRecomputerMu.RLock()
 		rc := s.recompRF
@@ -7665,7 +7668,7 @@ func (s *PacketStore) GetAnalyticsTopologyWithWindow(region, area string, window
 }
 
 func (s *PacketStore) readAnalyticsTopology(ctx context.Context, region, area string, window TimeWindow) (packetFields, error) {
-	retained := s.packetHistoryRequired()
+	retained := s.packetHistoryRequired() && !s.indexCovers(window.Since)
 	if !retained && region == "" && area == "" && window.IsZero() {
 		s.analyticsRecomputerMu.RLock()
 		rc := s.recompTopology
@@ -10249,6 +10252,9 @@ func (s *PacketStore) GetNodeAnalyticsContext(ctx context.Context, pubkey string
 	retained := s.maxMemoryMB > 0
 	coverage, reason := s.coverageStart(now)
 	s.mu.RUnlock()
+	if s.publicIndex && !s.indexCovers(fromTime.Format(time.RFC3339)) {
+		retained = true
+	}
 	if retained {
 		// Memory eviction is not a history boundary. Use the oldest committed
 		// transmission, preserving the existing database/slack semantics.
@@ -10290,9 +10296,14 @@ func (s *PacketStore) GetNodeAnalyticsContext(ctx context.Context, pubkey string
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	clockSkew, err := s.readNodeClockSkew(ctx, pubkey)
-	if err != nil {
-		return nil, err
+	var clockSkew *NodeClockSkew
+	if s.publicIndex && !retained {
+		clockSkew = s.GetNodeClockSkew(pubkey)
+	} else {
+		clockSkew, err = s.readNodeClockSkew(ctx, pubkey)
+		if err != nil {
+			return nil, err
+		}
 	}
 	result := &NodeAnalyticsResponse{Node: node, ClockSkew: clockSkew,
 		TimeRange: TimeRangeResp{From: fromTime.Format(time.RFC3339), To: now.Format(time.RFC3339), Days: days,
