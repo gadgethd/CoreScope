@@ -10296,14 +10296,9 @@ func (s *PacketStore) GetNodeAnalyticsContext(ctx context.Context, pubkey string
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	var clockSkew *NodeClockSkew
-	if s.publicIndex && !retained {
-		clockSkew = s.GetNodeClockSkew(pubkey)
-	} else {
-		clockSkew, err = s.readNodeClockSkew(ctx, pubkey)
-		if err != nil {
-			return nil, err
-		}
+	clockSkew, err := s.readNodeClockSkew(ctx, pubkey, !retained)
+	if err != nil {
+		return nil, err
 	}
 	result := &NodeAnalyticsResponse{Node: node, ClockSkew: clockSkew,
 		TimeRange: TimeRangeResp{From: fromTime.Format(time.RFC3339), To: now.Format(time.RFC3339), Days: days,
