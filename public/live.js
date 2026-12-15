@@ -140,6 +140,7 @@
   let _timelineRefreshInterval = null;
   let _lcdClockInterval = null;
   let _rateCounterInterval = null;
+  let seedTimer = null;
   let _pruneInterval = null;
   let _feedTimestampInterval = null;
   let activeNodeDetailKey = null;
@@ -840,7 +841,7 @@
     const typeName = raw.type || pkt.payload_type_name || 'UNKNOWN';
     return {
       id: pkt.id, hash: pkt.hash,
-      raw: pkt.raw_hex,
+      raw: pkt.raw_hex, raw_hex: pkt.raw_hex, route_type: pkt.route_type,
       path_json: pkt.path_json,
       resolved_path: pkt.resolved_path,
       _ts: new Date(pkt.timestamp || pkt.created_at).getTime(),
@@ -1320,10 +1321,13 @@
         <div class="live-overlay live-feed" id="liveFeed">
           <div class="panel-header">
             <button class="panel-corner-btn" data-panel="liveFeed" title="Move panel to next corner" aria-label="Move panel to next corner">◫</button>
+            <span id="liveConnection" role="status"></span>
             <button class="feed-hide-btn" id="feedHideBtn" title="Hide feed" aria-label="Hide feed"><svg class="ph-icon" aria-hidden="true"><use href="/icons/phosphor-sprite.svg#ph-x"/></svg></button>
           </div>
           <div class="panel-content" aria-live="polite" aria-relevant="additions" role="log">
-            <div class="live-feed-empty" aria-hidden="true">Waiting for packets…</div>
+            <div class="live-feed-empty"><span id="liveEmptyText">Waiting for packets…</span>
+              <button type="button" class="vcr-btn" id="liveClearFilters" hidden>Clear filters</button>
+            </div>
           </div>
         </div>
         <button class="feed-show-btn hidden" id="feedShowBtn" title="Show feed" aria-label="Show feed"><svg class="ph-icon" aria-hidden="true"><use href="/icons/phosphor-sprite.svg#ph-clipboard-text"/></svg></button>
@@ -1702,7 +1706,8 @@
         setTimeout(() => { suppressLive = false; }, 12000);
       } catch { }
     } else {
-      // replayRecent(); // disabled — live page starts empty, fills from WS
+      const visit = wsHandler;
+      seedTimer = setTimeout(() => seedRecent(visit), 3000);
     }
 
     map.on('zoomend', rescaleMarkers);
@@ -1903,6 +1908,20 @@
         try { history.replaceState(null, '', newUrl); } catch (_) {}
       });
     }
+
+    document.getElementById('liveClearFilters').addEventListener('click', () => {
+      if (showOnlyFavorites) document.getElementById('liveFavoritesToggle').click();
+      if (multibyteOnly) document.getElementById('liveMultibyteToggle').click();
+      nodeFilterClear.click();
+      if (window.RegionFilter) RegionFilter.setSelected([]);
+      const params = getHashParams();
+      params.delete('region');
+      const query = params.toString();
+      history.replaceState(null, '', location.hash.split('?')[0] + (query ? '?' + query : ''));
+      rebuildFeedList();
+      updateFeedStatus();
+    });
+    updateFeedStatus();
 
     // Geo filter overlay
     (async function () {
@@ -2566,6 +2585,7 @@
   let pktTimestamps = [];
   function startRateCounter() {
     _rateCounterInterval = setInterval(() => {
+      updateFeedStatus();
       const now = Date.now();
       pktTimestamps = pktTimestamps.filter(t => now - t < 60000);
       const el = document.getElementById('livePktRate');
@@ -2957,6 +2977,9 @@
 
     for (const group of sorted) {
       if (multibyteOnly && !groupIsMultibyte(group.packets)) continue;
+      if (showOnlyFavorites && !group.packets.some(packetInvolvesFavorite)) continue;
+      if (nodeFilterKeys.length && !group.packets.some(p => packetInvolvesFilterNode(p, nodeFilterKeys))) continue;
+      if (!packetMatchesRegion(group.packets, observerIataMap, selectedRegions())) continue;
       const pkt = Object.assign({}, group.latestPkt, { observation_count: group.count });
       const decoded = pkt.decoded || {};
       const header = decoded.header || {};
@@ -3258,6 +3281,7 @@
   // PR #1490 test seams: Expose internal state for Playwright assertions
   window._liveDrawAnimatedLine = drawAnimatedLine;
   window._liveTestSeams = {
+    seedRecent, updateFeedStatus,
     getAnimCount: () => activeAnimations.length,
     isAnimating: () => isAnimating,
     getPathCount: () => (typeof recentPaths !== 'undefined' ? recentPaths.length : 0),
@@ -3266,50 +3290,39 @@
     triggerPulse: pulseNode
   };
 
-  async function replayRecent() {
+  function selectedRegions() {
+    return window.RegionFilter && RegionFilter.getSelected ? RegionFilter.getSelected() : null;
+  }
+
+  function updateFeedStatus() {
+    const status = document.getElementById('liveConnection');
+    const empty = document.getElementById('liveEmptyText');
+    const clear = document.getElementById('liveClearFilters');
+    if (!status || !empty || !clear) return;
+    const connected = typeof ws !== 'undefined' && ws && ws.readyState === 1;
+    const message = connected ? '' : 'Reconnecting…';
+    if (status.textContent !== message) status.textContent = message;
+    const filtered = !!(showOnlyFavorites || multibyteOnly || nodeFilterKeys.length || selectedRegions()?.length);
+    const text = filtered ? 'No packets matching your filters. ' : 'Waiting for packets…';
+    if (empty.textContent !== text) empty.textContent = text;
+    clear.hidden = !filtered;
+  }
+
+  // Only fill an empty, still-current visit. Keep original timestamps and
+  // do not count, sonify or animate historical rows as newly received.
+  async function seedRecent(visit) {
+    const eligible = () => visit && visit === wsHandler && VCR.mode === 'LIVE' && !VCR.buffer.length;
+    if (!eligible()) return;
     try {
-      // Single bulk fetch with expand=observations — no N+1 calls
-      const resp = await fetch('/api/packets?limit=8&expand=observations');
+      const resp = await fetch('/api/packets?limit=8&grouped=false', { cache: 'no-store' });
+      if (!resp.ok) return;
       const data = await resp.json();
-      const groups = (data.packets || []).reverse();
-
-      const allGroups = groups.map((group) => {
-        const observations = group.observations || [];
-
-        const livePackets = observations.map(obs => {
-          const livePkt = dbPacketToLive(Object.assign({}, group, obs, {
-            hash: group.hash,
-            raw_hex: group.raw_hex,
-            decoded_json: group.decoded_json,
-          }));
-          livePkt._ts = new Date(obs.timestamp || group.first_seen || Date.now()).getTime();
-          return livePkt;
-        });
-
-        if (livePackets.length === 0) {
-          const livePkt = dbPacketToLive(group);
-          livePkt._ts = new Date(group.first_seen || group.latest || Date.now()).getTime();
-          livePackets.push(livePkt);
-        }
-
-        livePackets.forEach(lp => VCR.buffer.push({ ts: lp._ts, pkt: lp }));
-        return livePackets;
-      });
-
-      // Render with real timing gaps between packets
-      // Sort by earliest timestamp
-      allGroups.sort((a, b) => (a[0]?._ts || 0) - (b[0]?._ts || 0));
-      let lastTs = allGroups[0]?.[0]?._ts || Date.now();
-      for (let i = 0; i < allGroups.length; i++) {
-        const groupTs = allGroups[i][0]?._ts || lastTs;
-        // Real gap between this packet and the previous, capped at 3s for UX
-        const gap = i === 0 ? 0 : Math.min(3000, Math.max(200, groupTs - lastTs));
-        await new Promise(resolve => setTimeout(resolve, gap));
-        renderPacketTree(allGroups[i]);
-        lastTs = groupTs;
-      }
+      if (!eligible() || !Array.isArray(data.packets)) return;
+      const entries = expandToBufferEntries(data.packets.slice(0, 8));
+      VCR.buffer.push(...entries.sort((a, b) => a.ts - b.ts));
+      rebuildFeedList();
       updateTimeline();
-    } catch { }
+    } catch { /* Live packets continue to arrive independently. */ }
   }
 
   // The live map used to open its OWN WebSocket to the same endpoint that
@@ -4594,6 +4607,8 @@
   }
 
   function destroy() {
+    clearTimeout(seedTimer);
+    seedTimer = null;
     // #1514 S3 — drain onComplete callbacks BEFORE clearing the array. Audio
     // `onHop` hooks rely on these firing exactly once per queued animation;
     // previously destroy() dropped them silently when navigating away with

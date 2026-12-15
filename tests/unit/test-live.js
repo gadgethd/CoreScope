@@ -1155,6 +1155,54 @@ console.log('\n=== live.js: clickable paths ===');
   });
 }
 
+test('feed distinguishes saved filters and a reconnecting socket', () => {
+  const ctx = makeLiveSandbox();
+  const status = {}, empty = {}, clear = {};
+  ctx.document.getElementById = id => ({ liveConnection: status, liveEmptyText: empty, liveClearFilters: clear })[id];
+  ctx.ws = { readyState: 3 };
+  ctx._liveSetNodeFilter(['unknown']);
+  ctx._liveTestSeams.updateFeedStatus();
+  assert.match(status.textContent, /reconnecting/i);
+  assert.match(empty.textContent, /filters/i);
+  assert.strictEqual(clear.hidden, false);
+  ctx.ws.readyState = 1;
+  ctx._liveSetNodeFilter([]);
+  ctx._liveTestSeams.updateFeedStatus();
+  assert.strictEqual(status.textContent, '');
+  assert.strictEqual(clear.hidden, true);
+  assert.match(empty.textContent, /waiting/i);
+});
+
+test('recent snapshot seeds empty view once, never overwrites a live packet or a new visit', async () => {
+  const ctx = makeLiveSandbox();
+  const state = ctx._liveVCR();
+  ctx._liveConnectWS();
+  const seed = () => ctx._liveTestSeams.seedRecent(ctx._liveWSHandler());
+  let requests = 0;
+  ctx.fetch = async () => {
+    requests++;
+    return { ok: true, json: async () => ({ packets: [
+      { hash: 'new', timestamp: '2026-10-10T11:10:00Z' },
+      { hash: 'old', timestamp: '2026-10-10T11:09:30Z' },
+    ] }) };
+  };
+  await seed();
+  assert.strictEqual(state.buffer.length, 2);
+  assert.strictEqual(state.buffer[0].pkt.hash, 'old');
+  await seed();
+  assert.strictEqual(requests, 1);
+  state.buffer.length = 0;
+  const stale = seed();
+  ctx._liveConnectWS();
+  await stale;
+  assert.strictEqual(state.buffer.length, 0);
+  const racing = seed();
+  state.buffer.push({ ts: Date.now(), pkt: { hash: 'live' } });
+  await racing;
+  assert.strictEqual(state.buffer.length, 1);
+  assert.strictEqual(state.buffer[0].pkt.hash, 'live');
+});
+
 // ===== SUMMARY =====
 Promise.allSettled(pendingTests).then(() => {
   console.log(`\n${'═'.repeat(40)}`);
