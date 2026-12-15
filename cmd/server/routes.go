@@ -2090,7 +2090,8 @@ func (s *Server) handleNodePaths(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 503, "Packet store unavailable")
 		return
 	}
-	history := s.store.packetHistoryRequired()
+	// Public node details describe the projection's rolling index, like stats.
+	history := !s.store.publicIndex && s.store.packetHistoryRequired()
 	if !history && !s.store.PathHopIndexReady() {
 		writeIndexLoading503(w)
 		return
@@ -2183,7 +2184,7 @@ func (s *Server) handleNodeClockSkew(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "Not found")
 		return
 	}
-	result, err := s.store.readNodeClockSkew(r.Context(), pubkey)
+	result, err := s.store.readNodeClockSkew(r.Context(), pubkey, true)
 	if err != nil {
 		writeError(w, 500, "Unable to read node clock history")
 		return
@@ -2417,7 +2418,8 @@ func (s *Server) handleAnalyticsHashCollisions(w http.ResponseWriter, r *http.Re
 
 func (s *Server) handleAnalyticsSubpaths(w http.ResponseWriter, r *http.Request) {
 	if s.store != nil {
-		if !s.store.packetHistoryRequired() && !s.store.SubpathIndexReady() {
+		window := ParseTimeWindow(r)
+		if !s.store.SubpathIndexReady() && !s.store.subpathHistoryRequired(window) {
 			writeIndexLoading503(w)
 			return
 		}
@@ -2428,8 +2430,6 @@ func (s *Server) handleAnalyticsSubpaths(w http.ResponseWriter, r *http.Request)
 		}
 		maxLen := queryInt(r, "maxLen", 8)
 		limit := queryLimit(r, 100, s.cfg.ListLimits.AnalyticsMax)
-		// Issue #1217: honor the Time window filter on Route Patterns.
-		window := ParseTimeWindow(r)
 		results, err := s.store.analyticsSubpaths(r.Context(), region,
 			[]subpathGroup{{minLen, maxLen, limit}}, window)
 		if err != nil {
@@ -2454,7 +2454,8 @@ func (s *Server) handleAnalyticsSubpaths(w http.ResponseWriter, r *http.Request)
 //
 //	?groups=2-2:50,3-3:30,4-4:20,5-8:15   (minLen-maxLen:limit per group)
 func (s *Server) handleAnalyticsSubpathsBulk(w http.ResponseWriter, r *http.Request) {
-	if s.store != nil && !s.store.packetHistoryRequired() && !s.store.SubpathIndexReady() {
+	window := ParseTimeWindow(r)
+	if s.store != nil && !s.store.SubpathIndexReady() && !s.store.subpathHistoryRequired(window) {
 		writeIndexLoading503(w)
 		return
 	}
@@ -2502,7 +2503,7 @@ func (s *Server) handleAnalyticsSubpathsBulk(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	results, err := s.store.analyticsSubpaths(r.Context(), region, groups, ParseTimeWindow(r))
+	results, err := s.store.analyticsSubpaths(r.Context(), region, groups, window)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Subpath analytics unavailable")
 		return
@@ -2979,7 +2980,7 @@ func (s *Server) handleObserverAnalytics(w http.ResponseWriter, r *http.Request)
 	}
 
 	since := time.Now().Add(-time.Duration(days) * 24 * time.Hour)
-	if s.store.packetHistoryRequired() {
+	if s.store.packetHistoryRequired() && !s.store.indexCovers(since.UTC().Format(time.RFC3339)) {
 		accum := newObserverAnalyticsAccum(days)
 		err := s.store.visitRetainedObserverHistory(r.Context(), id, since, func(packet *retainedPacket, obs *StoreObs) {
 			accum.add(packet.tx, obs, func() packetFields { return packet.renderObservation(obs) })

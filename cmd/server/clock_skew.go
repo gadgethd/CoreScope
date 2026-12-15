@@ -543,8 +543,8 @@ func (s *PacketStore) getNodeClockSkewLocked(pubkey string) *NodeClockSkew {
 	return summarizeNodeClockSkew(pubkey, txs, s.clockSkew.nodeSkew, s.clockSkew.hashEvidence)
 }
 
-func (s *PacketStore) readNodeClockSkew(ctx context.Context, pubkey string) (*NodeClockSkew, error) {
-	if !s.packetHistoryRequired() {
+func (s *PacketStore) readNodeClockSkew(ctx context.Context, pubkey string, allowPublicIndex bool) (*NodeClockSkew, error) {
+	if (allowPublicIndex && s.publicIndex) || !s.packetHistoryRequired() {
 		return s.GetNodeClockSkew(pubkey), nil
 	}
 	calibration, err := s.retainedClockOffsets(ctx)
@@ -945,7 +945,7 @@ func (s *PacketStore) computeFleetClockSkewForArea(area string) []*NodeClockSkew
 }
 
 func (s *PacketStore) readFleetClockSkew(ctx context.Context, area string) ([]*NodeClockSkew, error) {
-	if !s.packetHistoryRequired() {
+	if s.publicIndex || !s.packetHistoryRequired() {
 		return s.GetFleetClockSkew(area), nil
 	}
 	calibration, err := s.retainedClockOffsets(ctx)
@@ -1040,7 +1040,7 @@ func (s *PacketStore) computeObserverCalibrations() []ObserverCalibration {
 }
 
 func (s *PacketStore) readObserverCalibrations(ctx context.Context) ([]ObserverCalibration, error) {
-	if !s.packetHistoryRequired() {
+	if s.publicIndex || !s.packetHistoryRequired() {
 		return s.GetObserverCalibrations(), nil
 	}
 	calibration, err := s.retainedClockOffsets(ctx)

@@ -285,8 +285,12 @@ func (s *PacketStore) GetAnalyticsSubpathsBulkWithWindow(region string, groups [
 	return result
 }
 
+func (s *PacketStore) subpathHistoryRequired(window TimeWindow) bool {
+	return s.packetHistoryRequired() && !s.indexCovers(window.Since)
+}
+
 func (s *PacketStore) analyticsSubpaths(ctx context.Context, region string, groups []subpathGroup, window TimeWindow) ([]packetFields, error) {
-	retained := s.packetHistoryRequired()
+	retained := s.subpathHistoryRequired(window)
 	keys := make([]string, len(groups))
 	results := make([]packetFields, len(groups))
 	now := time.Now()
